@@ -2,6 +2,8 @@ import groovy.json.JsonSlurper
 import java.util.Properties
 import java.io.FileInputStream
 import java.net.URI
+import java.security.MessageDigest
+import java.util.HexFormat
 import org.gradle.internal.os.OperatingSystem
 
 plugins {
@@ -205,9 +207,11 @@ val sdlLibsX64 = tasks.register<Copy>("sdlLibsX64") {
 }
 
 // Bundled Turnip Vulkan driver, loaded through libadrenotools at runtime. arm64-only.
+val turnipArchive = "DD-Turnip-Emu-v1.0.0.zip"
 val turnipDriverUrl =
-    "https://github.com/whitebelyash/AdrenoToolsDrivers/releases/download/stu_v2/stable-turnip-sync-V2.zip"
-val turnipZip = layout.buildDirectory.file("turnip/stable-turnip-V2.zip")
+    "https://github.com/Droid-Deck/Drivers/releases/download/DD-Turnip-v1.0.0/$turnipArchive"
+val turnipZip = layout.buildDirectory.file("turnip/$turnipArchive")
+val turnipDriverSha256 = "14fbbab228d0183c95ddd906c3bd46cea5a327f86e441ef788acf4f24ec9cfb7"
 
 val turnipDownload = tasks.register("turnipDownload") {
     val zip = turnipZip.get().asFile
@@ -250,6 +254,13 @@ val verifyNativeLibs = tasks.register("verifyNativeLibs") {
             libs.map { File(jniLibsFolder, "$abi/$it") }.filterNot { it.exists() }
         }
         require(missing.isEmpty()) { "Missing required native libs: ${missing.joinToString()}" }
+
+        val driver = File(jniLibsFolder, "arm64-v8a/libvulkan_freedreno.so")
+        val digest = MessageDigest.getInstance("SHA-256").digest(driver.readBytes())
+        val actualSha256 = HexFormat.of().formatHex(digest)
+        require(actualSha256 == turnipDriverSha256) {
+            "SHA-256 mismatch for $driver: expected $turnipDriverSha256, got $actualSha256"
+        }
     }
 }
 
