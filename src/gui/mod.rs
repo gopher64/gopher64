@@ -8,6 +8,7 @@ pub mod app;
 pub mod blit;
 pub mod canvas;
 pub mod font;
+pub mod frameskip;
 pub mod nav;
 pub mod rom;
 pub mod settings;

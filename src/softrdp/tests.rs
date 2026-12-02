@@ -721,3 +721,54 @@ fn coverage_ignores_a_sliver_narrower_than_the_sample_spacing() {
     // 0.05 px wide at x = 2.0: no sample (first at 2.0625) falls inside it.
     assert!(!covers(&tri_between(2 << 16, 0x2_0CCC), 2));
 }
+
+#[test]
+fn skipped_drawing_writes_no_pixels_but_state_commands_still_apply() {
+    let mut h = Harness::new();
+    // Frame 1 is skipped: the primitive colour is set, then a triangle is "drawn".
+    h.rdp.set_skip_draw(true);
+    let setup = cat(&[
+        &color_image_32(),
+        &other_modes_1cycle(0),
+        &scissor_words(),
+        &set_prim(0x1122_33FF),
+        &combine_prim(),
+    ]);
+    let skipped = cat(&[&setup, &rect_triangle(0x08), &sync_full()]);
+    assert!(h.submit(LIST_ADDR, &skipped, 0) > 0);
+    assert_eq!(
+        pixel32(&mut h, 5, 5),
+        0,
+        "nothing is written while skipping"
+    );
+
+    // Frame 2 draws again, with no SET_PRIM_COLOR of its own: the colour from the skipped frame
+    // must still be in effect.
+    h.rdp.set_skip_draw(false);
+    let drawn = cat(&[&rect_triangle(0x08), &sync_full()]);
+    assert!(h.submit(LIST_ADDR, &drawn, 100_000) > 0);
+    assert_eq!(pixel32(&mut h, 5, 5), 0x1122_33FF);
+}
+
+#[test]
+fn skipped_frames_still_take_their_time_and_raise_the_sync_interrupt() {
+    let mut drawn = Harness::new();
+    let mut skipped = Harness::new();
+    skipped.rdp.set_skip_draw(true);
+    let list = cat(&[
+        &color_image_32(),
+        &other_modes_1cycle(0),
+        &scissor_words(),
+        &set_prim(0x1122_33FF),
+        &combine_prim(),
+        &rect_triangle(0x08),
+        &sync_full(),
+    ]);
+    let a = drawn.submit(LIST_ADDR, &list, 0);
+    let b = skipped.submit(LIST_ADDR, &list, 0);
+    assert!(b > 0, "the sync interrupt still fires");
+    assert_eq!(
+        a, b,
+        "the busy time does not depend on whether pixels were written"
+    );
+}

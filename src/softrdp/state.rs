@@ -36,6 +36,9 @@ pub struct State {
     /// Words of the command that did not fit before DPC_END.
     pub partial: [u32; MAX_PARTIAL_WORDS],
     pub partial_len: usize,
+    /// When set, drawing commands run (so timing and state stay right) but write no pixels.
+    /// Not part of the saved state.
+    pub skip_draw: bool,
 }
 
 impl Default for State {
@@ -62,6 +65,7 @@ impl Default for State {
             busy_until: 0,
             partial: [0; MAX_PARTIAL_WORDS],
             partial_len: 0,
+            skip_draw: false,
         }
     }
 }

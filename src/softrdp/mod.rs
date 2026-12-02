@@ -141,6 +141,12 @@ impl SoftRdp {
         vi::render(&self.vi, &ram, info.pal, &mut self.frame);
     }
 
+    /// Turns drawing off or on. While off, commands still run and take their time, but no pixel
+    /// is written, which saves most of the work of a frame that will not be shown.
+    pub fn set_skip_draw(&mut self, skip: bool) {
+        self.state.skip_draw = skip;
+    }
+
     /// The image produced by the last [`SoftRdp::render_frame`].
     pub fn frame(&self) -> &Frame {
         &self.frame

@@ -284,6 +284,9 @@ struct Edges {
 
 /// The eight triangle commands (0x08..=0x0F). `op` bit 0 is Z, bit 1 texture, bit 2 shade.
 pub fn triangle(st: &mut State, ram: &mut Rdram, op: u32, w: &[u32]) {
+    if st.skip_draw {
+        return;
+    }
     let sc = Scissor::from_words(st.scissor);
     let flip = w[0] & 0x80_0000 != 0;
     let tile = ((w[0] >> 16) & 7) as usize;
@@ -385,6 +388,9 @@ fn walk_triangle(st: &State, ram: &mut Rdram, p: &Prim, flip: bool, edges: &Edge
 ///
 /// In copy mode the texels are copied as they are and `dsdx` counts 4 pixels per step.
 pub fn texture_rectangle(st: &mut State, ram: &mut Rdram, w: &[u32], flip: bool) {
+    if st.skip_draw {
+        return;
+    }
     let sc = Scissor::from_words(st.scissor);
     let (w1, w2) = (w[0], w[1]);
     let copy = (st.other_modes[0] >> 20) & 3 == 2;
@@ -486,6 +492,9 @@ pub fn texture_rectangle(st: &mut State, ram: &mut Rdram, w: &[u32], flip: bool)
 /// FILL_RECTANGLE. In fill mode both scissor edges are inclusive on the right and bottom, the
 /// same as parallel-rdp (`mark_primitive`).
 pub fn fill_rectangle(st: &State, ram: &mut Rdram, w1: u32, w2: u32) {
+    if st.skip_draw {
+        return;
+    }
     let sc = Scissor::from_words(st.scissor);
     let xl = ((w1 >> 12) & 0xFFF) as i32 >> 2;
     let yl = (w1 & 0xFFF) as i32 >> 2;
