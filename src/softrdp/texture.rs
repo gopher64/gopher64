@@ -103,19 +103,22 @@ pub fn load_block(st: &mut State, ram: &mut Rdram, w1: u32, w2: u32) {
     }
 }
 
-/// LOAD_TILE: rows of `sh - sl + 1` texels, `line` qwords apart in TMEM.
+/// LOAD_TILE: rows of `sh - sl + 1` texels, `line` qwords apart in TMEM. The four corners are in
+/// 10.2 fixed point, like LOAD_TLUT's. RGBA32 texels are split between the two TMEM halves, as
+/// LOAD_BLOCK does it.
 pub fn load_tile(st: &mut State, ram: &mut Rdram, w1: u32, w2: u32) {
-    let sl = (w1 >> 12) & 0xFFF;
-    let tl = w1 & 0xFFF;
-    let sh = (w2 >> 12) & 0xFFF;
-    let th = w2 & 0xFFF;
+    let sl = ((w1 >> 12) & 0xFFF) >> 2;
+    let tl = (w1 & 0xFFF) >> 2;
+    let sh = ((w2 >> 12) & 0xFFF) >> 2;
+    let th = (w2 & 0xFFF) >> 2;
     if sh < sl || th < tl {
         return;
     }
     let bits = texture_bits(st);
     let tile = tile_index(w2);
     let base = tile_tmem_bytes(st, tile);
-    let line_bytes = ((st.tiles[tile][0] >> 9) & 0x1FF) as usize * 8;
+    let line = ((st.tiles[tile][0] >> 9) & 0x1FF) as usize;
+    let line_bytes = line * 8;
     let tex_width = (st.texture_image[0] & 0x3FF) + 1;
     let row_bytes = tex_width * bits / 8;
     let texels = sh - sl + 1;
@@ -126,6 +129,20 @@ pub fn load_tile(st: &mut State, ram: &mut Rdram, w1: u32, w2: u32) {
         .wrapping_add(sl * bits / 8);
     for row in 0..=(th - tl) {
         let row_src = start.wrapping_add(row * row_bytes);
+        if bits == 32 {
+            for i in 0..texels {
+                let at = row_src.wrapping_add(i * 4);
+                // The row pitch in each half is `line` qwords, which is `line * 4` texels.
+                let n = row as usize * line * 4 + i as usize;
+                let off = (base / 2 + n * 2) & (TMEM_SIZE / 2 - 1);
+                let ba = TMEM_SIZE / 2 + off;
+                st.tmem[off] = ram.byte(at);
+                st.tmem[(off + 1) & (TMEM_SIZE - 1)] = ram.byte(at.wrapping_add(1));
+                st.tmem[ba] = ram.byte(at.wrapping_add(2));
+                st.tmem[(ba + 1) & (TMEM_SIZE - 1)] = ram.byte(at.wrapping_add(3));
+            }
+            continue;
+        }
         let row_dst = base + row as usize * line_bytes;
         for i in 0..copy_bytes {
             let b = ram.byte(row_src.wrapping_add(i as u32));
@@ -176,5 +193,99 @@ mod tests {
             &st.tmem[8..16],
             &[0x14, 0x15, 0x16, 0x17, 0x10, 0x11, 0x12, 0x13]
         );
+    }
+
+    /// An 8x4 RGBA32 image in RDRAM at 0x100: R = 10 + x, G = 20 + y, B = 30 + x + y, A = 200 - x.
+    fn rgba32_image(ram: &mut Rdram) {
+        for y in 0..4u32 {
+            for x in 0..8u32 {
+                let at = 0x100 + (y * 8 + x) * 4;
+                ram.set_word(
+                    at,
+                    u32::from_be_bytes([
+                        10 + x as u8,
+                        20 + y as u8,
+                        30 + (x + y) as u8,
+                        200 - x as u8,
+                    ]),
+                );
+            }
+        }
+    }
+
+    /// Tile 0 as an 8x4 RGBA32 tile at TMEM 0. `line` is 2: eight texels take 16 bytes in each half.
+    fn rgba32_tile(st: &mut State) {
+        st.tiles[0] = [(3 << 19) | (2 << 9), 0];
+        st.tile_sizes[0] = [0, ((7 << 2) << 12) | (3 << 2)];
+        st.texture_image = [(3 << 19) | 7, 0x100]; // 32-bit texels, width 8
+    }
+
+    fn assert_rgba32_texels(st: &State) {
+        let tile = crate::softrdp::sample::Tile::decode(st, 0);
+        for y in 0..4i64 {
+            for x in 0..8i64 {
+                let got = crate::softrdp::sample::sample(st, &tile, x << 16, y << 16, false);
+                let want = [
+                    10 + x as i32,
+                    20 + y as i32,
+                    30 + (x + y) as i32,
+                    200 - x as i32,
+                ];
+                assert_eq!(got, want, "texel ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn load_tile_keeps_rgba32_texels_in_place() {
+        let mut st = State::default();
+        let mut mem = vec![0u8; 0x1000];
+        let mut ram = Rdram::new(&mut mem);
+        rgba32_image(&mut ram);
+        rgba32_tile(&mut st);
+        // LOAD_TILE of the whole image: coordinates are 10.2 fixed point, so 7 texels is 7 << 2.
+        load_tile(&mut st, &mut ram, 0, ((7 << 2) << 12) | (3 << 2));
+        assert_rgba32_texels(&st);
+    }
+
+    #[test]
+    fn load_block_and_load_tile_agree_for_rgba32() {
+        let mut st = State::default();
+        let mut mem = vec![0u8; 0x1000];
+        let mut ram = Rdram::new(&mut mem);
+        rgba32_image(&mut ram);
+        rgba32_tile(&mut st);
+        // 32 texels in one block. DXT 0 keeps every line unswapped.
+        load_block(&mut st, &mut ram, 0, 31 << 12);
+        assert_rgba32_texels(&st);
+    }
+
+    #[test]
+    fn load_tile_takes_a_sub_rectangle_in_texels_not_quarter_texels() {
+        let mut st = State::default();
+        let mut mem = vec![0u8; 0x1000];
+        let mut ram = Rdram::new(&mut mem);
+        // A 16-bit image, 8 texels wide at 0x100: texel (x, y) holds the halfword 0x1000 + y * 16 + x.
+        for y in 0..4u32 {
+            for x in 0..8u32 {
+                ram.set_half(0x100 + (y * 8 + x) * 2, (0x1000 + y * 16 + x) as u16);
+            }
+        }
+        st.texture_image = [(2 << 19) | 7, 0x100];
+        st.tiles[0] = [2 << 9, 0]; // line of two qwords (8 texels of 16 bits), TMEM 0
+        // Texels 2..=5 of rows 1..=2: SL = 2 << 2, TL = 1 << 2, SH = 5 << 2, TH = 2 << 2.
+        load_tile(
+            &mut st,
+            &mut ram,
+            ((2 << 2) << 12) | (1 << 2),
+            ((5 << 2) << 12) | (2 << 2),
+        );
+        let half = |at: usize| u16::from_be_bytes([st.tmem[at], st.tmem[at + 1]]);
+        assert_eq!(half(0), 0x1000 + 16 + 2);
+        assert_eq!(half(6), 0x1000 + 16 + 5);
+        assert_eq!(half(16), 0x1000 + 32 + 2);
+        assert_eq!(half(22), 0x1000 + 32 + 5);
+        // Nothing outside the rectangle is written: the line after the second row is empty.
+        assert_eq!(half(32), 0);
     }
 }

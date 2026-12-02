@@ -70,23 +70,28 @@ fn shade_planes(w: &[u32]) -> [Plane; 4] {
 
 /// The S, T and W planes of a texture block (16 words).
 fn tex_planes(w: &[u32]) -> [Plane; 3] {
-    let plane = |base: u32, dx: u32, dy: u32| Plane {
-        base: i64::from(base as i32),
-        dx: i64::from(dx as i32),
-        dy: i64::from(dy as i32),
+    // The command carries S and T as s10.5 texels with 16 more fraction bits (texel * 2^21) and W
+    // with 1.0 at 0x7FFF0000. The pixel code works in 16.16 texels and 16.16 W, so scale them here.
+    let plane = |shift: u32, base: u32, dx: u32, dy: u32| Plane {
+        base: i64::from(base as i32) >> shift,
+        dx: i64::from(dx as i32) >> shift,
+        dy: i64::from(dy as i32) >> shift,
     };
     [
         plane(
+            5,
             (w[0] & 0xFFFF_0000) | ((w[4] >> 16) & 0xFFFF),
             (w[2] & 0xFFFF_0000) | ((w[6] >> 16) & 0xFFFF),
             (w[10] & 0xFFFF_0000) | ((w[14] >> 16) & 0xFFFF),
         ),
         plane(
+            5,
             (w[0] << 16) | (w[4] & 0xFFFF),
             (w[2] << 16) | (w[6] & 0xFFFF),
             (w[10] << 16) | (w[14] & 0xFFFF),
         ),
         plane(
+            15,
             (w[1] & 0xFFFF_0000) | ((w[5] >> 16) & 0xFFFF),
             (w[3] & 0xFFFF_0000) | ((w[7] >> 16) & 0xFFFF),
             (w[11] & 0xFFFF_0000) | ((w[15] >> 16) & 0xFFFF),
@@ -610,5 +615,23 @@ mod tests {
         fill_rectangle(&st, &mut ram, w1, w2);
         assert_eq!(ram.half(0x1000), 0xF801);
         assert_eq!(ram.half(0x1000 + 320 * 2), 0);
+    }
+
+    #[test]
+    fn triangle_texture_planes_are_scaled_to_texels_and_a_unit_w() {
+        // The command holds S and T as s10.5 texels with 16 more fraction bits, and W with 1.0 at
+        // 0x7FFF0000. S = 3.5 texels is 3.5 * 32 = 112 in the integer half, T = 2 texels is 64.
+        let mut w = [0u32; 16];
+        w[0] = (112 << 16) | 64; // S and T, integer halves
+        w[1] = 0x7FFF_0000; // W
+        w[2] = 32 << 16; // DSDX: one texel per pixel
+        w[10] = 32 << 16; // DSDY: one texel per row
+        let [s, t, wp] = tex_planes(&w);
+        assert_eq!(s.base, (7 * ONE) / 2, "S is 3.5 texels in 16.16");
+        assert_eq!(t.base, 2 * ONE, "T is 2 texels in 16.16");
+        assert_eq!(s.dx, ONE, "one texel per pixel");
+        assert_eq!(s.dy, ONE);
+        // W = 1.0 comes out within two units of ONE (0x7FFF0000 is one unit short of 2^31).
+        assert!((wp.base - ONE).abs() <= 2, "W is {}", wp.base);
     }
 }

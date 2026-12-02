@@ -19,6 +19,9 @@ pub struct Tile {
     pub mirror_t: bool,
     pub mask_s: u32,
     pub mask_t: u32,
+    /// SET_TILE shifts of the S and T coordinates (see `apply_shift`).
+    pub shift_s: u32,
+    pub shift_t: u32,
     /// Top-left texel of the tile region.
     pub sl: i32,
     pub tl: i32,
@@ -49,11 +52,25 @@ impl Tile {
             mirror_t: cmt & 1 != 0,
             mask_s: (w2 >> 4) & 0xF,
             mask_t: (w2 >> 14) & 0xF,
+            shift_s: w2 & 0xF,
+            shift_t: (w2 >> 10) & 0xF,
             sl,
             tl,
             width: (sh - sl + 1).max(1),
             height: (th - tl + 1).max(1),
         }
+    }
+}
+
+/// The tile's coordinate shift: 0 leaves it alone, 1 to 10 shift right by that many bits, and 11
+/// to 15 shift left by 16 minus the value. Games use it to scale the coordinates their triangles
+/// carry into texel units.
+#[inline]
+fn apply_shift(v: i64, shift: u32) -> i64 {
+    match shift {
+        0 => v,
+        1..=10 => v >> shift,
+        _ => v << (16 - shift),
     }
 }
 
@@ -123,7 +140,8 @@ fn texel(st: &State, t: &Tile, i: i32, j: i32) -> [i32; 4] {
         (0, 2) => rgba5551(half(row + i * 2)),
         // RGBA32: red and green in the lower half of TMEM, blue and alpha in the upper half.
         (0, 3) => {
-            let g = j * t.line * 2 + i;
+            // Each row takes `line` qwords in each half, so `line * 4` texels of two bytes.
+            let g = j * t.line * 4 + i;
             let rg_at = ((t.tmem / 2) + g * 2) & (TMEM_SIZE / 2 - 1);
             let ba_at = TMEM_SIZE / 2 + rg_at;
             let rg = half(rg_at);
@@ -201,6 +219,8 @@ pub fn copy_texel(st: &State, tile: &Tile, s: i32, t: i32) -> u16 {
 ///
 /// With `bilerp` the four neighbours are blended; otherwise the nearest texel is returned.
 pub fn sample(st: &State, tile: &Tile, s: i64, t: i64, bilerp: bool) -> [i32; 4] {
+    let s = apply_shift(s, tile.shift_s);
+    let t = apply_shift(t, tile.shift_t);
     let fetch = |si: i64, ti: i64| {
         let i = wrap(
             (si as i32) - tile.sl,
@@ -272,5 +292,48 @@ mod tests {
         assert_eq!(wrap(5, 8, false, false, 2), 1);
         // Mirror: 4 is in the second repeat of a 4-texel mask, so it reflects to 3.
         assert_eq!(wrap(4, 8, false, true, 2), 3);
+    }
+
+    /// An 8 texel, 8-bit intensity row: texel i holds 10 * (i + 1).
+    fn intensity_row() -> State {
+        let mut st = State::default();
+        st.tiles[0] = [(4 << 21) | (1 << 19) | (1 << 9), 0];
+        st.tile_sizes[0] = [0, (7 << 2) << 12];
+        for i in 0..8 {
+            st.tmem[i] = 10 * (i as u8 + 1);
+        }
+        st
+    }
+
+    #[test]
+    fn the_tile_shift_scales_the_texture_coordinate() {
+        // SET_TILE shift_s is the low four bits of the second word. 0 is no shift, 1 to 10 shift
+        // right by that many bits, and 11 to 15 shift left by 16 minus the value.
+        let sample_at = |shift: u32, s: i64| {
+            let mut st = intensity_row();
+            st.tiles[0][1] = shift;
+            let tile = Tile::decode(&st, 0);
+            sample(&st, &tile, s, 0, false)[0]
+        };
+        assert_eq!(sample_at(0, 4 << 16), 50, "no shift");
+        assert_eq!(sample_at(2, 4 << 16), 20, "right by 2: 4 becomes 1");
+        assert_eq!(sample_at(14, 1 << 16), 50, "left by 2: 1 becomes 4");
+        assert_eq!(
+            sample_at(11, 1 << 16),
+            80,
+            "left by 5 reaches texel 7 after clamping"
+        );
+    }
+
+    #[test]
+    fn the_tile_shift_applies_to_t_with_its_own_field() {
+        let mut st = State::default();
+        st.tiles[0] = [(4 << 21) | (1 << 19) | (1 << 9), 14 << 10]; // shift_t = 14: left by 2
+        st.tile_sizes[0] = [0, (7 << 2) << 12 | (7 << 2)];
+        for row in 0..8usize {
+            st.tmem[row * 8] = 10 * (row as u8 + 1);
+        }
+        let tile = Tile::decode(&st, 0);
+        assert_eq!(sample(&st, &tile, 0, 1 << 16, false)[0], 50);
     }
 }

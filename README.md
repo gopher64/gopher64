@@ -105,8 +105,7 @@ to drive the menu without a controller.
 | --- | --- |
 | Core (CPU, FPU, RSP with scalar vector unit, memory, savestates) | Builds and boots on the Wii U target. CPU state matches the desktop build frame for frame (checked on Banjo-Kazooie with the `state-hash` feature, 50 frames) |
 | Launcher, settings, pause menu | Working, tested on the host and in Cemu |
-| Video | Software RDP renders the Banjo-Kazooie intro with lit, textured characters (checked on the desktop at full speed). Not modelled yet: anti-aliasing coverage, dither, mip-map LOD, YUV, noise, key and fog accuracy. Other games are untested |
-| Known video issue | In Banjo-Kazooie gameplay (the first outdoor area) a static block of large coloured cells appears over the upper part of the picture. It is not the Z-buffer shown as colour (checked). Cause not found yet |
+| Video | Software RDP renders the Banjo-Kazooie intro, title screen and gameplay and the Majora's Mask opening with textures and lighting (checked on the desktop at full speed). Not modelled yet: anti-aliasing coverage, dither, mip-map LOD, YUV, noise, key and fog accuracy. Other games are untested |
 | Audio | Output through AX. Starts and runs in Cemu; sound quality not listened to yet |
 | Controller | GamePad only |
 | Netplay, RetroAchievements, USB, Game Boy cart | Not available on the Wii U |
