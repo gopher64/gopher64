@@ -119,7 +119,7 @@ Looked at on the desktop test harness, not on a console. The software RDP is sha
 | --- | --- |
 | Banjo-Kazooie (Europe) | Title screen, intro and gameplay look right |
 | Banjo-Tooie (Europe, USA) | Title screen and gameplay look right, with a few thin lines on some surfaces |
-| Jet Force Gemini (Europe) | Title screen and intro look right, with smeared columns at the left and right edges |
+| Jet Force Gemini (Europe) | Title screen and intro look right. The left and right edges are dark with vertical streaks, which looks like an effect of the game itself and has not been confirmed either way |
 | Majora's Mask (Europe) | Opening scene looks right |
 | Conker's Bad Fur Day (Europe) | The room and the file menu look right, but characters are drawn black: a texture that the game builds at run time comes out as garbage. Cause not found |
 | Pokemon Stadium 2 (Europe) | Title screen and stadium look right, with short bursts of noise on some transitions |
