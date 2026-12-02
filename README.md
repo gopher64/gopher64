@@ -10,11 +10,11 @@ a software renderer and a new menu. The upstream README is kept in
 [docs/UPSTREAM_README.md](docs/UPSTREAM_README.md). Please report emulation bugs that also happen on
 desktop to the upstream project.
 
-> **Status: early.** The core boots on the Wii U target, the launcher works, and the software RDP
-> draws the Banjo-Kazooie intro correctly on the desktop. Two things have not been checked and only
-> you can check them on the console: **speed** (the Wii U CPU is far slower than the machines this
-> emulator is written for, so expect slowdowns or no playable speed) and **audio** (the AX output
-> starts without errors but has never been listened to). See [Status](#status).
+> **Status: technical preview, not playable.** The core boots on the Wii U, the launcher works and
+> the software RDP draws recognisable pictures on the desktop. On a real console the menu is slow
+> and games run far below playable speed, with rendering glitches and at the N64's native low
+> resolution. The emulator core runs as an interpreter on a CPU that is much slower than what it was
+> written for, so reaching playable speed needs a different approach, not tuning. See [Status](#status).
 
 ## Screens
 
