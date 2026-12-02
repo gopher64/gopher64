@@ -6,27 +6,25 @@ rust-version = "1.100.1"
 
 [features]
 default = ["gui"]
+# Software RDP used by the Wii U port. Also selectable on the host to develop and test it.
+softrdp = []
+# Prints a hash of the CPU state every 10 frames, to compare builds on different hosts.
+state-hash = []
 gui = ["dep:rfd", "dep:slint", "dep:open", "dep:slint-build", "dep:objc2", "dep:objc2-foundation", "dep:semver", "dep:obfstr", "dep:quick-xml", "dep:tokio-tungstenite"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-zip = "9.0"
-sevenz-rust2 = "0.27"
 time = { version = "0.3", features = ["local-offset"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde-big-array = "0.5"
 sha2 = "0.11"
-tokio = {version = "1.46", features = ["rt-multi-thread", "fs", "process", "macros"] }
 spin_sleep = "1.3"
 encoding_rs = "0.8"
-mimalloc = "0.1"
 regex = "1.11"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"], optional = true }
-matchbox_socket = "0.15"
-ggrs = { version = "0.13", features = ["sync-send"] }
 rustc-hash = "2.1"
 futures = "0.3"
 rand = { version = "0.10", features = ["serde"] }
@@ -34,13 +32,31 @@ fatfs = "0.3"
 semver = { version = "1.0", optional = true }
 postcard = { version = "1.1", features = ["use-std"] }
 clap = { version = "4.5", features = ["derive"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset", "http2", "system-proxy", "json", "query"] }
-discord-rich-presence = "1.1"
 quick-xml = { version = "0.42", optional = true }
 obfstr = { version = "0.4", optional = true }
+
+[target.'cfg(not(target_os = "cafe"))'.dependencies]
+zip = "9.0"
+sevenz-rust2 = "0.27"
+tokio = {version = "1.46", features = ["rt-multi-thread", "fs", "process", "macros"] }
+mimalloc = "0.1"
+matchbox_socket = "0.15"
+ggrs = { version = "0.13", features = ["sync-send"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset", "http2", "system-proxy", "json", "query"] }
+discord-rich-presence = "1.1"
 rustls = { version = "0.23", default-features = false }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# Cafe OS has no sockets or process API that tokio's mio can use, so only the pure runtime parts.
+[target.'cfg(target_os = "cafe")'.dependencies]
+getrandom = "0.4"
+cafe-sys = "0.3"
+fontdue = { version = "0.9", default-features = false }
+# Pure Rust codecs only: there is no C toolchain for the target (no zstd, bzip2, aes).
+zip = { version = "9.0", default-features = false, features = ["deflate"] }
+sevenz-rust2 = { version = "0.27", default-features = false }
+tokio = {version = "1.46", default-features = false, features = ["rt", "rt-multi-thread", "fs", "sync", "macros", "time"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "cafe")))'.dependencies]
 slint = { version = "1.16", default-features = false, features = ["compat-1-2", "std", "unstable-winit-030", "backend-winit", "renderer-femtovg-wgpu", "accessibility"], optional = true }
 rfd = {version = "0.18", optional = true }
 dirs = "7.0"
@@ -58,6 +74,9 @@ webpki-roots = "1.0"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSAppleEventManager", "NSAppleEventDescriptor", "NSURL", "NSNotification", "NSString", "objc2-core-services"] }
+
+[dev-dependencies]
+fontdue = { version = "0.9", default-features = false }
 
 [build-dependencies]
 winresource = "0.1"

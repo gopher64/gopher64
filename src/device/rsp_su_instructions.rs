@@ -5,6 +5,8 @@ include!(concat!(env!("OUT_DIR"), "/simd_bindings.rs"));
 #[cfg(target_arch = "aarch64")]
 include!("../compat/aarch64.rs");
 use crate::device;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+use crate::device::scalar_simd::*;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
@@ -46,14 +48,29 @@ fn sign_extend_7bit_offset(offset: u8, shift_amount: u32) -> u32 {
     (((soffset) as i32) as u32) << shift_amount
 }
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn modify_vpr8(vpr: &mut __m128i, element: u8, value: u8) {
     let bytes = unsafe { &mut *(vpr as *mut __m128i as *mut [u8; 16]) };
     bytes[15 - (element & 15) as usize] = value;
 }
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn get_vpr8(vpr: __m128i, element: u8) -> u8 {
     let bytes = unsafe { std::mem::transmute::<__m128i, [u8; 16]>(vpr) };
     bytes[15 - (element & 15) as usize]
+}
+
+// The scalar register holds a u128 value, so its bytes are addressed by value, not by memory.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn modify_vpr8(vpr: &mut __m128i, element: u8, value: u8) {
+    let mut bytes = vpr.0.to_le_bytes();
+    bytes[15 - (element & 15) as usize] = value;
+    vpr.0 = u128::from_le_bytes(bytes);
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn get_vpr8(vpr: __m128i, element: u8) -> u8 {
+    vpr.0.to_le_bytes()[15 - (element & 15) as usize]
 }
 
 pub fn modify_vpr16(vpr: &mut __m128i, element: u8, value: u16) {

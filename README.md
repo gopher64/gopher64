@@ -1,99 +1,135 @@
-# gopher64
-Gopher64 is a cross-platform N64 emulator. Some notable features:
-* Rollback netplay
-* Homebrew support
-* Upscaling
-* CRT shader
-* Emulate CPU overclocking
-* Cheats
-* Savestates
-* RetroAchievements
+# Gopher64 for Wii U
 
-## download
+A port of [gopher64](https://github.com/gopher64/gopher64), the highly compatible N64 emulator
+written in Rust, to the Nintendo Wii U (Cafe OS, `powerpc-nintendo-cafe`).
 
-<a href="https://loganmc10.itch.io/gopher64"><img src="https://static.itch.io/images/badge.svg" width="200" ></a>
+This repository is a fork of **[gopher64/gopher64](https://github.com/gopher64/gopher64)**. All of the
+emulation (CPU, RSP, FPU, memory map, cartridge and controller logic, savestates) is the original
+project's code. The fork only adds what the console needs: a build for the Wii U, a platform layer,
+a software renderer and a new menu. The upstream README is kept in
+[docs/UPSTREAM_README.md](docs/UPSTREAM_README.md). Please report emulation bugs that also happen on
+desktop to the upstream project.
 
-Windows:
-* Standalone executable: [gopher64-windows-x86_64.exe](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-windows-x86_64.exe)
+> **Status: early.** The core boots on the Wii U target, the launcher works, and the software RDP
+> draws the Banjo-Kazooie intro correctly on the desktop. Two things have not been checked and only
+> you can check them on the console: **speed** (the Wii U CPU is far slower than the machines this
+> emulator is written for, so expect slowdowns or no playable speed) and **audio** (the AX output
+> starts without errors but has never been listened to). See [Status](#status).
 
-MacOS:
-* App Bundle: [gopher64-macos-aarch64.zip](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-macos-aarch64.zip)
-* Homebrew: `brew install --cask gopher64`
+## Screens
 
-Linux:
-* Standalone executable: [gopher64-linux-x86_64](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-linux-x86_64)
-* Flatpak: `flatpak install flathub io.github.gopher64.gopher64`
+| Main menu | Game list |
+| --- | --- |
+| ![Main menu](docs/screenshots/main-menu.jpg) | ![Game list](docs/screenshots/game-list.jpg) |
+| **Settings** | **Pause menu** |
+| ![Settings](docs/screenshots/settings.jpg) | ![Pause menu](docs/screenshots/pause-menu.jpg) |
 
-Android:
-* APK: [gopher64-android.apk](https://github.com/gopher64/gopher64/releases/latest/download/gopher64-android.apk)
-* [Play Store](https://play.google.com/store/apps/details?id=io.github.gopher64.gopher64)
+These are rendered by the host tests from the same code the Wii U runs (`GUI_DUMP_DIR`), not photos of a console. The `ui-guidelines` review is in [docs/UI_REVIEW.md](docs/UI_REVIEW.md).
 
-## wiki
+## Why a software renderer
 
-https://github.com/gopher64/gopher64/wiki
+Desktop gopher64 draws with `parallel-rdp`, which needs Vulkan. The Wii U GPU has no Vulkan, so this
+port draws the N64 picture on the CPU (`src/softrdp`) and shows it through `OSScreen`. The CPU is a
+1.24 GHz PowerPC without SIMD and the emulator is accuracy first (interpreted VR4300, low level RSP),
+so this is demanding. Treat speed as an open question until it is measured on a console.
 
-## discord
+## Interface
 
-[Discord invite link](https://discord.gg/9RGXq8W8JQ)
+The launcher follows the layout of console emulator front ends such as
+[Snes9x GX](https://github.com/dborth/snes9xgx) (header, list, details, button hints) in a dark
+green N64 theme.
 
-## controls
+| Screen | What it does |
+| --- | --- |
+| Main menu | Choose game, Settings, About, Exit |
+| Choose game | Lists the ROMs on the SD card with the title and region read from the cartridge header |
+| Settings | Screen size (fit 4:3, integer, stretch), frame rate badge, volume, overclock, Expansion Pak |
+| In-game menu | Resume, reset, save and load state (10 slots), settings, quit to menu |
 
-Keys are mapped according to [these defaults](https://github.com/gopher64/gopher64/wiki/Default-Keyboard-Setup). Xbox-style controllers also have a [default mapping applied](https://github.com/gopher64/gopher64/wiki/Default-Gamepad-Setup).
+### Controls
 
-## netplay
+| Button | Action |
+| --- | --- |
+| D-pad, left stick | Move in menus. In game: D-pad and analog stick |
+| A / B | Accept / back in menus. In game: A and B |
+| L / R | Page up / page down in menus. In game: L and R |
+| ZL or ZR | Z trigger |
+| Right stick, X, Y | C buttons |
+| + | START |
+| - | Open the in-game menu |
 
-Gopher64 supports P2P rollback netplay (online play with others).
+## Install
 
-Please read the [guide](https://github.com/gopher64/gopher64/wiki/Netplay-Guide) before trying out netplay.
+1. Install [Aroma](https://wiiu.hacks.guide/#/aroma/getting-started).
+2. Copy `gopher64.wuhb` to `sd:/wiiu/apps/`.
+3. Put your own ROMs (`.z64`, `.n64`, `.v64`, `.zip`, `.7z`) in `sd:/wiiu/apps/gopher64/roms/`.
+4. Start Gopher64 from the Wii U menu.
 
-## portable mode
+No ROMs or BIOS files are included or distributed. Use games you own.
 
-If you would like to keep all the game data in the same folder as the executable, you just need to create a file called "portable.txt" in the same directory as the executable.
+## Build
 
-## flatpak
+Everything runs in Docker, so you only need Docker.
 
-If you want to run the flatpak from the command line, you need to add the `--filesystem=host:ro` option, for example:
-
-```
-flatpak run --filesystem=host:ro io.github.gopher64.gopher64 /path/to/rom.z64
-```
-
-## building and usage
-
-1. [Install dependencies (Linux)](#linux-build-dependencies)
-2. [Install rust](https://www.rust-lang.org/tools/install)
-3. `git clone --recursive https://github.com/gopher64/gopher64.git`
-4. `cd gopher64`
-5. `git submodule update --init --recursive`
-6. `cargo build --release`
-7. `./target/release/gopher64 /path/to/rom.z64`
-
-### Linux build dependencies
-1. [Install the SDL3 dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies)
-2. ```
-   sudo apt install clang llvm
-   ```
-
-### android environment
-ANDROID_HOME needs to be set before building, for example:
-```
-export ANDROID_HOME=~/Android/Sdk
+```sh
+wiiu/build.sh
 ```
 
-## contributing
+The first run builds the Rust toolchain for the target (about 6 minutes, roughly 15 GB of disk).
+After that a build takes about half a minute and writes `target/wiiu/gopher64.{elf,rpx,wuhb}`.
 
-PRs that are vibe coded and/or co-authored by AI agents (Plan/Agent mode) are not permitted. If you are going to submit a PR, it should be scoped to a single feature/improvement.
+The toolchain is the `powerpc-nintendo-cafe` fork of rustc from
+[rust-wiiu](https://github.com/rust-wiiu/rust), with two small build-time patches described in
+[wiiu/toolchain/Dockerfile](wiiu/toolchain/Dockerfile).
 
-Please contact me via a GitHub issue or Discord (loganmc10) before doing substantial work on a PR.
+To run the host tests (menu, ROM header parsing, settings, key repeat):
 
-## license
+```sh
+cargo test --lib
+```
 
-Gopher64 is licensed under the GPLv3 license. Many portions of gopher64 have been adapted from mupen64plus and/or ares. The license for mupen64plus can be found [here](https://github.com/mupen64plus/mupen64plus-core/blob/master/LICENSES). The license for ares can be found [here](https://github.com/ares-emulator/ares/blob/master/LICENSE).
+## Testing in Cemu
 
-## privacy and code signing policy
+```sh
+wiiu/cemu-run.sh target/wiiu/gopher64.rpx 60
+```
 
-Free code signing for the Windows release is provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Cemu 2.6's recompiler crashes on the atomic loops Rust generates (seen on macOS under Rosetta), so the
+script uses Cemu's interpreter. It is accurate but slow: use it to check behavior, not speed.
+`sd:/wiiu/apps/gopher64/test_input.txt` can script button presses (`<frame> <up|down|left|right|a|b|pause>`)
+to drive the menu without a controller.
 
-During online netplay sessions, the server logs your IP address and basic session information (game title and session name) for operational purposes. No additional personal data is collected or stored.
+## Status
 
-If you enable the RetroAchievements feature, some data is sent to their systems. Please see their terms [here](https://retroachievements.org/terms).
+| Area | State |
+| --- | --- |
+| Core (CPU, FPU, RSP with scalar vector unit, memory, savestates) | Builds and boots on the Wii U target. CPU state matches the desktop build frame for frame (checked on Banjo-Kazooie with the `state-hash` feature, 50 frames) |
+| Launcher, settings, pause menu | Working, tested on the host and in Cemu |
+| Video | Software RDP renders the Banjo-Kazooie intro with lit, textured characters (checked on the desktop at full speed). Not modelled yet: anti-aliasing coverage, dither, mip-map LOD, YUV, noise, key and fog accuracy. Other games are untested |
+| Known video issue | In Banjo-Kazooie gameplay (the first outdoor area) a static block of large coloured cells appears over the upper part of the picture. It is not the Z-buffer shown as colour (checked). Cause not found yet |
+| Audio | Output through AX. Starts and runs in Cemu; sound quality not listened to yet |
+| Controller | GamePad only |
+| Netplay, RetroAchievements, USB, Game Boy cart | Not available on the Wii U |
+| Speed on real hardware | Not measured |
+
+## How it is built
+
+| Path | Content |
+| --- | --- |
+| `src/device`, `src/savestates.rs`, ... | The original emulator core |
+| `src/compat/scalar.rs` | Pure Rust stand-in for the SSE intrinsics the RSP uses, for hosts without SIMD |
+| `src/softrdp` | Software RDP and VI scanout |
+| `src/cafe` | Wii U platform layer: `ui` replacement, display, GamePad, menu glue |
+| `src/gui` | The launcher, OS independent, tested on the host |
+| `wiiu/` | Docker toolchain and build and test scripts |
+
+## Credits and licenses
+
+- **gopher64** by Logan McNaughton and contributors, GPL-3.0: the emulator this is a port of.
+- **rust-wiiu** ([rust-lang fork with std for Cafe OS](https://github.com/rust-wiiu/rust), `cafe-sys`, `cargo-wiiu`).
+- **Snes9x GX** by [dborth](https://github.com/dborth) and contributors: inspiration for the front end layout. No code was taken from it.
+- **Chakra Petch** font by The Chakra Petch Project Authors, SIL Open Font License ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)).
+- Cemu is used for testing.
+
+This project is licensed under the GNU General Public License v3.0, like gopher64. See [LICENSE](LICENSE).
+Nintendo 64 and Wii U are trademarks of Nintendo. This project is not affiliated with Nintendo.

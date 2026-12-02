@@ -390,6 +390,12 @@ pub fn decompress_file(input: &[u8], name: &str) -> Result<Vec<u8>, zip::result:
     Err(zip::result::ZipError::FileNotFound)
 }
 
+// zstd is a C library and cannot be built for the Wii U, so savestates use deflate there.
+#[cfg(not(target_os = "cafe"))]
+const SAVESTATE_COMPRESSION: zip::CompressionMethod = zip::CompressionMethod::Zstd;
+#[cfg(target_os = "cafe")]
+const SAVESTATE_COMPRESSION: zip::CompressionMethod = zip::CompressionMethod::Deflated;
+
 pub fn compress_file(data: &[(&[u8], &str)]) -> Result<Vec<u8>, zip::result::ZipError> {
     let mut compressed_file = Vec::new();
     {
@@ -399,7 +405,7 @@ pub fn compress_file(data: &[(&[u8], &str)]) -> Result<Vec<u8>, zip::result::Zip
                 .start_file(
                     item.1,
                     zip::write::SimpleFileOptions::default()
-                        .compression_method(zip::CompressionMethod::Zstd)
+                        .compression_method(SAVESTATE_COMPRESSION)
                         .compression_level(Some(1)),
                 )
                 .is_err()

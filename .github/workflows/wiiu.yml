@@ -1,0 +1,72 @@
+name: Wii U
+
+on:
+  push:
+    branches: ["main"]
+    tags:
+      - "v*"
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wiiu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the Wii U toolchain image
+        uses: docker/build-push-action@v7
+        with:
+          context: wiiu/toolchain
+          tags: gopher64-wiiu-toolchain
+          load: true
+          cache-from: type=gha,scope=wiiu-toolchain
+          cache-to: type=gha,scope=wiiu-toolchain,mode=max
+      - name: Build the Wii U build image
+        run: docker build -f wiiu/toolchain/Dockerfile.dev -t gopher64-wiiu-dev wiiu/toolchain
+      - name: Build gopher64 for the Wii U
+        run: wiiu/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gopher64-wiiu
+          path: |
+            target/wiiu/gopher64.wuhb
+            target/wiiu/gopher64.rpx
+
+  host-tests:
+    # menu, ROM header parsing, settings, key repeat and the software renderer run on any host
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - name: Set LLVM_VERSION
+        run:
+          echo "LLVM_VERSION=$(rustc --version --verbose | grep "LLVM version" | cut
+          -d':' -f2 | xargs)" >> $GITHUB_ENV
+      - name: Install SDL Dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y build-essential git make \
+            pkg-config cmake ninja-build libasound2-dev libpulse-dev libx11-dev libxext-dev \
+            libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev \
+            libdbus-1-dev libudev-dev libusb-1.0-0-dev libwayland-dev libdecor-0-dev \
+            liburing-dev libfontconfig-dev gettext
+        env:
+          DEBIAN_FRONTEND: noninteractive
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: ${{ env.LLVM_VERSION }}
+          force-url:
+            https://github.com/llvm/llvm-project/releases/download/llvmorg-${{
+            env.LLVM_VERSION }}/LLVM-${{ env.LLVM_VERSION }}-Linux-X64.tar.xz
+      - name: Test
+        run: cargo test --lib --no-default-features

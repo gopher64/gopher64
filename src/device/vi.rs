@@ -185,6 +185,9 @@ pub fn update_screen(device: &mut device::Device) {
         ui::video::render_frame();
     }
 
+    #[cfg(feature = "state-hash")]
+    crate::device::state_hash::report(device, device.ui.speed_limiter.frame_counter);
+
     let (speed_limiter_toggled, paused) = ui::video::check_callback(device);
 
     if speed_limiter_toggled {

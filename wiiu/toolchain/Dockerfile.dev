@@ -1,0 +1,20 @@
+# Build image: cafe Rust toolchain + cargo + cargo-wiiu (ELF -> RPX/WUHB), no host access.
+# Build with: docker build -f wiiu/toolchain/Dockerfile.dev -t gopher64-wiiu-dev wiiu/toolchain
+FROM gopher64-wiiu-toolchain AS tc
+
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates curl git python3 pkg-config libssl-dev cmake clang \
+        zip unzip xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=tc /src/rust-cafe/build/host/stage1 /opt/cafe
+
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal \
+    && rustup toolchain link cafe /opt/cafe \
+    && ln -sf "$(rustup which cargo --toolchain stable)" /opt/cafe/bin/cargo \
+    && cargo install cargo-wiiu --locked --version 0.4.1
+
+WORKDIR /work

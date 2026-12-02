@@ -10,6 +10,61 @@ const NTSC_WIDESCREEN_WIDTH: i32 = 426;
 const NTSC_STANDARD_WIDTH: i32 = 320;
 const NTSC_HEIGHT: i32 = 240;
 
+/// Test harness (feature `softrdp`): with `GOPHER64_SOFTRDP_DUMP=<dir>` the picture comes from the
+/// software RDP used on the Wii U instead of parallel-rdp, and every 30th frame is written to
+/// `<dir>` as a PPM. It lets the Wii U renderer be judged at full speed on a desktop.
+#[cfg(feature = "softrdp")]
+mod soft {
+    use crate::softrdp::{GfxInfo, SoftRdp};
+    use std::sync::Mutex;
+
+    pub struct Harness {
+        pub rdp: SoftRdp,
+        pub dir: std::path::PathBuf,
+        pub shown: u32,
+    }
+
+    pub static HARNESS: Mutex<Option<Harness>> = Mutex::new(None);
+
+    pub fn start(device: &mut crate::device::Device) {
+        let Ok(dir) = std::env::var("GOPHER64_SOFTRDP_DUMP") else {
+            return;
+        };
+        let info = GfxInfo {
+            rdram: device.rdram.mem.as_mut_ptr(),
+            rdram_size: device.rdram.size,
+            dmem: device.rsp.mem.as_mut_ptr(),
+            dpc_current: &mut device.rdp.regs_dpc[crate::device::rdp::DPC_CURRENT_REG],
+            dpc_start: &mut device.rdp.regs_dpc[crate::device::rdp::DPC_START_REG],
+            dpc_end: &mut device.rdp.regs_dpc[crate::device::rdp::DPC_END_REG],
+            dpc_status: &mut device.rdp.regs_dpc[crate::device::rdp::DPC_STATUS_REG],
+            pal: device.cart.pal,
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        *HARNESS.lock().unwrap() = Some(Harness {
+            rdp: SoftRdp::new(info),
+            dir: dir.into(),
+            shown: 0,
+        });
+    }
+
+    pub fn with<R>(f: impl FnOnce(&mut Harness) -> R) -> Option<R> {
+        HARNESS.lock().unwrap().as_mut().map(f)
+    }
+
+    pub fn present(h: &mut Harness) {
+        let frame = h.rdp.frame();
+        if h.shown.is_multiple_of(30) && frame.width != 0 {
+            let mut out = format!("P6\n{} {}\n255\n", frame.width, frame.height).into_bytes();
+            for p in &frame.pixels {
+                out.extend_from_slice(&[(p >> 24) as u8, (p >> 16) as u8, (p >> 8) as u8]);
+            }
+            let _ = std::fs::write(h.dir.join(format!("frame-{:05}.ppm", h.shown)), out);
+        }
+        h.shown += 1;
+    }
+}
+
 fn build_gfx_info(device: &mut device::Device, netplay: bool) -> GFX_INFO {
     GFX_INFO {
         RDRAM: device.rdram.mem.as_mut_ptr(),
@@ -141,6 +196,9 @@ pub fn init(device: &mut device::Device, netplay: bool) {
         }
     }
 
+    #[cfg(feature = "softrdp")]
+    soft::start(device);
+
     fps_counter(&mut device.ui);
 }
 
@@ -179,10 +237,18 @@ pub fn close(ui: &ui::Ui) {
 }
 
 pub fn update_screen() {
+    #[cfg(feature = "softrdp")]
+    if soft::with(soft::present).is_some() {
+        return;
+    }
     unsafe { rdp_update_screen() }
 }
 
 pub fn render_frame() {
+    #[cfg(feature = "softrdp")]
+    if soft::with(|h| h.rdp.render_frame()).is_some() {
+        return;
+    }
     unsafe { rdp_render_frame() }
 }
 
@@ -282,26 +348,46 @@ pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
 }
 
 pub fn set_register(reg: u32, value: u32) {
+    #[cfg(feature = "softrdp")]
+    if soft::with(|h| h.rdp.set_vi_register(reg, value)).is_some() {
+        return;
+    }
     unsafe {
         rdp_set_vi_register(reg, value);
     }
 }
 
 pub fn process_rdp_list(now: u64) -> u64 {
+    #[cfg(feature = "softrdp")]
+    if let Some(next) = soft::with(|h| h.rdp.process_commands(now)) {
+        return next;
+    }
     unsafe { rdp_process_commands(now) }
 }
 
 pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {
+    #[cfg(feature = "softrdp")]
+    if soft::with(|h| h.rdp.translate_busy_until(old_count, new_count)).is_some() {
+        return;
+    }
     unsafe { rdp_translate_busy_until(old_count, new_count) }
 }
 
 // emulated read: wait if the RDP has queued writes to this range
 pub fn check_rdram_read(address: u32, length: u32) {
+    #[cfg(feature = "softrdp")]
+    if soft::with(|_| ()).is_some() {
+        return;
+    }
     unsafe { rdp_check_rdram(address, length, false) }
 }
 
 // emulated write: wait if the RDP has queued reads or writes to this range
 pub fn check_rdram_write(address: u32, length: u32) {
+    #[cfg(feature = "softrdp")]
+    if soft::with(|_| ()).is_some() {
+        return;
+    }
     unsafe { rdp_check_rdram(address, length, true) }
 }
 

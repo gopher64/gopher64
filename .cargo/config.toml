@@ -19,6 +19,10 @@ rustflags = [
 [target.'cfg(all(target_arch = "aarch64", not(target_os = "macos")))']
 rustflags = ["-C", "target-cpu=cortex-a76"]
 
+# Wii U (Cafe OS): getrandom has no backend for it, src/cafe/random.rs provides one.
+[target.powerpc-nintendo-cafe]
+rustflags = ["--cfg", 'getrandom_backend="custom"']
+
 [env]
 CC = "clang"
 CXX = "clang++"

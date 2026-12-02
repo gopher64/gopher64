@@ -311,6 +311,11 @@ pub fn set_host_flush_mode(device: &device::Device) {
         }
     }
 
+    // Other hosts (PowerPC on the Wii U) keep the default IEEE denormal handling.
+    // ponytail: FPSCR.NI (mtfsb1 29) could flush denormals like the N64, add if a game needs it
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    let _ = flush;
+
     #[cfg(target_arch = "aarch64")]
     unsafe {
         // FPCR.FZ (bit 24) flushes both denormal inputs and results

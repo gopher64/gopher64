@@ -1,19 +1,44 @@
 #![deny(warnings)]
+#![cfg_attr(target_os = "cafe", feature(random))]
+// Desktop-only paths (TAS playback, Game Boy carts, ...) are not reachable from the Wii U entry point.
+#![cfg_attr(target_os = "cafe", allow(dead_code))]
 
+#[cfg(target_os = "cafe")]
+mod cafe;
 mod cheats;
 mod device;
+#[cfg(not(target_os = "cafe"))]
 mod netplay;
+// The Wii U has no network stack or RetroAchievements client: inert stand-ins keep the core unchanged.
+#[cfg(any(target_os = "cafe", test))]
+mod gui;
+#[cfg(target_os = "cafe")]
+#[path = "cafe/netplay.rs"]
+mod netplay;
+#[cfg(not(target_os = "cafe"))]
+mod retroachievements;
+#[cfg(target_os = "cafe")]
+#[path = "cafe/retroachievements.rs"]
 mod retroachievements;
 mod savestates;
+#[cfg(any(target_os = "cafe", feature = "softrdp", test))]
+mod softrdp;
+#[cfg(not(target_os = "cafe"))]
 mod ui;
+#[cfg(target_os = "cafe")]
+#[path = "cafe/ui/mod.rs"]
+mod ui;
+#[cfg(not(target_os = "cafe"))]
 use clap::Parser;
 #[cfg(target_os = "android")]
 use slint::ComponentHandle;
+#[cfg(not(target_os = "cafe"))]
 use std::io::Error;
 
 #[cfg(target_os = "android")]
 use ui::android;
 
+#[cfg(not(target_os = "cafe"))]
 /// N64 emulator
 #[derive(Parser, Debug)]
 #[command(author, version=env!("GIT_DESCRIBE"), about, long_about = None, arg_required_else_help = if cfg!(feature = "gui") { false } else { true })]
@@ -122,6 +147,12 @@ fn set_app_id() {
     }
 }
 
+/// Entry point of the Wii U app (see `src/main.rs`).
+#[cfg(target_os = "cafe")]
+pub fn cafe_main() {
+    cafe::app::main();
+}
+
 pub fn create_runtime() -> (tokio::sync::oneshot::Sender<()>, tokio::runtime::Handle) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let (close_tx, close_rx) = tokio::sync::oneshot::channel::<()>();
@@ -135,6 +166,7 @@ pub fn create_runtime() -> (tokio::sync::oneshot::Sender<()>, tokio::runtime::Ha
     (close_tx, rx.blocking_recv().unwrap())
 }
 
+#[cfg(not(target_os = "cafe"))]
 pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
     let dirs = ui::get_dirs();
 

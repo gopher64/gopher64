@@ -1,0 +1,21 @@
+change-id = 162423
+
+[llvm]
+download-ci-llvm = true
+
+[build]
+# The host is listed too: build scripts and proc macros run on it and need its std. The Dockerfile
+# replaces @HOST@ with the triple of the machine running the build (aarch64 or x86_64 Linux).
+target = ["@HOST@", "powerpc-nintendo-cafe"]
+docs = false
+extended = false
+tools = []
+# There is no C cross compiler for the target in the image, so the compiler-rt objects would be built
+# for the host. Use the pure Rust implementations of the compiler builtins instead.
+optimized-compiler-builtins = false
+
+[rust]
+channel = "nightly"
+lld = true
+debug = false
+incremental = false

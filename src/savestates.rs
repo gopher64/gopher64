@@ -1,3 +1,5 @@
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+use crate::device::scalar_simd::*;
 use crate::{cheats, device, retroachievements, ui};
 #[cfg(target_arch = "aarch64")]
 use device::__m128i;

@@ -1,9 +1,17 @@
 fn main() {
+    // The Wii U port uses `target_os = "cafe"`, which stable rustc does not know about yet.
+    println!("cargo::rustc-check-cfg=cfg(target_os, values(\"cafe\"))");
     println!("cargo::rerun-if-changed=parallel-rdp");
     println!("cargo::rerun-if-changed=retroachievements");
     println!("cargo::rerun-if-changed=src/compat");
     println!("cargo::rerun-if-changed=data/translations");
     println!("cargo::rerun-if-changed=data/ui");
+
+    // The Wii U (Cafe OS) has no Vulkan, SDL, C toolchain or GUI: the port supplies its own backends.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("cafe") {
+        emit_version_env();
+        return;
+    }
 
     #[cfg(feature = "gui")]
     {
@@ -154,10 +162,15 @@ fn main() {
         println!("cargo:rustc-link-lib=static=clang_rt.osx");
     }
 
-    volk_build.flag("-flto=thin");
-    rdp_build.flag("-flto=thin");
-    simd_build.flag("-flto=thin");
-    retroachievements_build.flag("-flto=thin");
+    // Cross language LTO only pays off when rustc does LTO too, which is the release profile.
+    // Debug and test builds would otherwise link C++ bitcode that the host clang and rustc's LLVM
+    // can disagree on (Apple clang fails with "Unsupported stack probing method").
+    if std::env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+        volk_build.flag("-flto=thin");
+        rdp_build.flag("-flto=thin");
+        simd_build.flag("-flto=thin");
+        retroachievements_build.flag("-flto=thin");
+    }
 
     volk_build.compile("volk");
     rdp_build.compile("parallel-rdp");
@@ -283,6 +296,10 @@ fn main() {
             .compile("simd");
     }
 
+    emit_version_env();
+}
+
+fn emit_version_env() {
     let mut git_output = std::process::Command::new("git");
     git_output.args(["describe", "--dirty"]);
 

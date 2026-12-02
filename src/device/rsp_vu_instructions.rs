@@ -6,6 +6,8 @@ include!(concat!(env!("OUT_DIR"), "/simd_bindings.rs"));
 include!("../compat/aarch64.rs");
 use crate::device;
 use crate::device::rsp_su_instructions::{get_vpr16, modify_vpr16};
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+use crate::device::scalar_simd::*;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
