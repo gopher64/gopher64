@@ -2397,7 +2397,7 @@ dependencies = [
 
 [[package]]
 name = "gopher64"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "bindgen",
  "cafe-sys",
