@@ -24,6 +24,91 @@ struct Fps {
 
 static FPS: Mutex<Option<Fps>> = Mutex::new(None);
 
+/// Where the time of each presented frame goes, appended to `perf.log` on the SD card every 30
+/// frames. "other" is everything the core does between frames: the emulated CPU and RSP, plus any
+/// waiting. This is what tells a slow frame from a slow renderer on the real console.
+struct Perf {
+    since: Instant,
+    frames: u32,
+    rdp: std::time::Duration,
+    vi: std::time::Duration,
+    present: std::time::Duration,
+}
+
+static PERF: Mutex<Option<Perf>> = Mutex::new(None);
+
+/// Times a fixed integer loop and writes it to `perf.log`. On the real console it measures how
+/// fast the CPU is; under Cemu's interpreter it tells how much slower that is, so timings taken
+/// there can be scaled.
+pub fn log_calibration() {
+    use std::hint::black_box;
+    const ITERATIONS: u32 = 20_000_000;
+    let started = Instant::now();
+    let mut x = 1u32;
+    for i in 0..ITERATIONS {
+        x = x.wrapping_add(black_box(i) ^ (x >> 3));
+    }
+    black_box(x);
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    let line = format!(
+        "calibration iterations={ITERATIONS} ms={ms:.1} million_per_s={:.1}\n",
+        f64::from(ITERATIONS) / ms / 1000.0
+    );
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(format!("{}/perf.log", ui::SD_ROOT))
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+fn perf_add(f: impl FnOnce(&mut Perf)) {
+    if let Some(perf) = PERF.lock().unwrap().as_mut() {
+        f(perf);
+    }
+}
+
+fn perf_frame_done() {
+    let mut guard = PERF.lock().unwrap();
+    let Some(perf) = guard.as_mut() else { return };
+    perf.frames += 1;
+    if perf.frames < 30 {
+        return;
+    }
+    let n = f64::from(perf.frames);
+    let wall = perf.since.elapsed().as_secs_f64() * 1000.0 / n;
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / n;
+    let (rdp, vi, present) = (ms(perf.rdp), ms(perf.vi), ms(perf.present));
+    let line = format!(
+        "frames={} fps={:.2} wall_ms={:.1} rdp_ms={:.1} vi_ms={:.1} present_ms={:.1} other_ms={:.1}\n",
+        perf.frames,
+        1000.0 / wall,
+        wall,
+        rdp,
+        vi,
+        present,
+        wall - rdp - vi - present
+    );
+    *perf = Perf {
+        since: Instant::now(),
+        frames: 0,
+        rdp: Default::default(),
+        vi: Default::default(),
+        present: Default::default(),
+    };
+    drop(guard);
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(format!("{}/perf.log", ui::SD_ROOT))
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
 fn gfx_info(device: &mut device::Device) -> GfxInfo {
     GfxInfo {
         rdram: device.rdram.mem.as_mut_ptr(),
@@ -45,6 +130,13 @@ pub fn init(device: &mut device::Device, _netplay: bool) {
     cafe::display::init();
     let info = gfx_info(device);
     *RDP.lock().unwrap() = Some(SoftRdp::new(info));
+    *PERF.lock().unwrap() = Some(Perf {
+        since: Instant::now(),
+        frames: 0,
+        rdp: Default::default(),
+        vi: Default::default(),
+        present: Default::default(),
+    });
     *FPS.lock().unwrap() = Some(Fps {
         since: Instant::now(),
         frames: 0,
@@ -57,6 +149,7 @@ pub fn init(device: &mut device::Device, _netplay: bool) {
 pub fn close(_ui: &ui::Ui) {
     *RDP.lock().unwrap() = None;
     *FPS.lock().unwrap() = None;
+    *PERF.lock().unwrap() = None;
 }
 
 /// Counts a shown frame and returns the badge text once the setting asks for it.
@@ -91,6 +184,7 @@ fn dump_frame(frame: &crate::softrdp::Frame) {
 }
 
 pub fn update_screen() {
+    let started = Instant::now();
     let settings = cafe::menu::settings();
     let overlay =
         fps_label(settings.show_fps).map(|label| cafe::menu::with(|m| m.gui.badge(&label)));
@@ -99,10 +193,14 @@ pub fn update_screen() {
         dump_frame(rdp.frame());
         cafe::display::present_game(rdp.frame(), settings.scaling, overlay.as_ref())
     });
+    perf_add(|p| p.present += started.elapsed());
+    perf_frame_done();
 }
 
 pub fn render_frame() {
+    let started = Instant::now();
     with_rdp(|rdp| rdp.render_frame());
+    perf_add(|p| p.vi += started.elapsed());
 }
 
 pub fn state_size() -> usize {
@@ -164,7 +262,10 @@ pub fn set_register(reg: u32, value: u32) {
 }
 
 pub fn process_rdp_list(now: u64) -> u64 {
-    with_rdp(|rdp| rdp.process_commands(now)).unwrap_or(0)
+    let started = Instant::now();
+    let next = with_rdp(|rdp| rdp.process_commands(now)).unwrap_or(0);
+    perf_add(|p| p.rdp += started.elapsed());
+    next
 }
 
 pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {

@@ -1,19 +1,25 @@
 #![allow(non_camel_case_types)]
 #![allow(improper_ctypes)]
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar-simd")))]
 #[derive(Copy, Clone)]
 #[allow(dead_code)]
 pub struct __m128i(std::arch::aarch64::int64x2_t);
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar-simd")))]
 include!(concat!(env!("OUT_DIR"), "/simd_bindings.rs"));
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar-simd")))]
 use std::arch::x86_64::*;
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(any(
+    feature = "scalar-simd",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub mod scalar_simd {
     include!("compat/scalar.rs");
 }
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(any(
+    feature = "scalar-simd",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 use scalar_simd::*;
 // Compiled on every host under `cargo test`, so the scalar fallback is checked without a PowerPC box.
 #[cfg(test)]

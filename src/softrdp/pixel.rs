@@ -79,14 +79,14 @@ fn mix(a: i32, b: i32, c: i32, d: i32) -> i32 {
 
 /// The four selector words of one combiner cycle, decoded from SET_COMBINE.
 #[derive(Clone, Copy)]
-struct Cycle {
+pub struct Cycle {
     rgb: [u32; 4],
     rgb_c: u32,
     alpha: [u32; 4],
     alpha_c: u32,
 }
 
-fn decode_combine(w: [u32; 2]) -> [Cycle; 2] {
+pub fn decode_combine(w: [u32; 2]) -> [Cycle; 2] {
     let (w0, w1) = (w[0], w[1]);
     let c0 = Cycle {
         rgb: [(w0 >> 20) & 0xF, (w1 >> 28) & 0xF, (w1 >> 15) & 7, 0],
@@ -105,7 +105,12 @@ fn decode_combine(w: [u32; 2]) -> [Cycle; 2] {
 
 /// Runs the colour combiner for `cycles` (1 or 2) and returns the last cycle's colour.
 pub fn combine(st: &State, inputs: &Inputs, cycles: usize) -> [i32; 4] {
-    let sel = decode_combine(st.combine);
+    combine_with(&decode_combine(st.combine), inputs, cycles)
+}
+
+/// Same as `combine`, with the selectors already decoded. A primitive decodes them once, not for
+/// every pixel.
+pub fn combine_with(sel: &[Cycle; 2], inputs: &Inputs, cycles: usize) -> [i32; 4] {
     let mut comb = [0i32; 4];
     for cycle in sel.iter().take(cycles) {
         // Cycle 1 can read cycle 0's output as "combined"; cycle 0 reads zero.

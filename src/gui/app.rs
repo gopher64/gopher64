@@ -135,6 +135,16 @@ impl Gui {
         self.screen == Screen::Pause
     }
 
+    /// Identifies the screen being shown, so a caller can tell when it changed.
+    pub fn screen_id(&self) -> u8 {
+        self.screen as u8
+    }
+
+    /// Whether a message is on screen, which has to be redrawn until it goes away.
+    pub fn has_toast(&self) -> bool {
+        self.toast.is_some()
+    }
+
     pub fn toast(&mut self, message: impl Into<String>) {
         self.toast = Some(message.into());
     }

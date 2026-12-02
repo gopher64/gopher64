@@ -1,11 +1,14 @@
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(any(
+    feature = "scalar-simd",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 use crate::device::scalar_simd::*;
 use crate::{cheats, device, retroachievements, ui};
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar-simd")))]
 use device::__m128i;
 use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, Serializer};
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar-simd")))]
 use std::arch::x86_64::*;
 
 struct M128iArrayVisitor<const N: usize>;

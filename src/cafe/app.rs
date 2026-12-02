@@ -46,6 +46,7 @@ fn run() -> std::io::Result<()> {
     std::fs::create_dir_all(Path::new(SD_ROOT).join("roms"))?;
 
     display::init();
+    crate::ui::video::log_calibration();
     *menu::MENU.lock().unwrap() = Some(menu::Menu::new(Path::new(SD_ROOT)));
 
     if let Some(rom) = autoboot_rom() {
@@ -58,6 +59,7 @@ fn run() -> std::io::Result<()> {
     while platform::running() {
         let action = menu::with(|m| {
             let (navs, _) = m.poll();
+            let active = !navs.is_empty();
             let mut result = Action::None;
             for nav in navs {
                 let action = m.gui.handle(nav);
@@ -66,7 +68,7 @@ fn run() -> std::io::Result<()> {
                     break;
                 }
             }
-            m.present();
+            m.present(active);
             result
         });
         match action {

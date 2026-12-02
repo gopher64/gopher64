@@ -10,6 +10,8 @@ default = ["gui"]
 softrdp = []
 # Prints a hash of the CPU state every 10 frames, to compare builds on different hosts.
 state-hash = []
+# Uses the scalar RSP vector code, the one the Wii U runs, on any host, to check it against SSE/NEON.
+scalar-simd = []
 gui = ["dep:rfd", "dep:slint", "dep:open", "dep:slint-build", "dep:objc2", "dep:objc2-foundation", "dep:semver", "dep:obfstr", "dep:quick-xml", "dep:tokio-tungstenite"]
 
 [lib]

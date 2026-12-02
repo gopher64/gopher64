@@ -1,11 +1,14 @@
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar-simd")))]
 use device::__m128i;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar-simd")))]
 include!(concat!(env!("OUT_DIR"), "/simd_bindings.rs"));
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(any(
+    feature = "scalar-simd",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 use crate::device::scalar_simd::*;
 use crate::{device, savestates};
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar-simd")))]
 use std::arch::x86_64::*;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]

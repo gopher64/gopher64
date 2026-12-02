@@ -55,6 +55,10 @@ struct DirectFrame {
 impl DirectFrame {
     #[inline]
     fn pixel(&self, rgba: u32) -> u32 {
+        // The console stores RGBA in the order the frame already has, which is the usual case.
+        if self.order == [0, 1, 2, 3] {
+            return rgba;
+        }
         let src = [
             (rgba >> 24) as u8,
             (rgba >> 16) as u8,
@@ -272,23 +276,25 @@ pub fn present_game(frame: &Frame, scaling: Scaling, overlay: Option<&Canvas>) {
     let (fw, fh) = (frame.width as usize, frame.height as usize);
     match direct_frame(Screen::Tv) {
         Some(direct) => {
-            for y in 0..TV_HEIGHT {
-                for x in 0..TV_WIDTH {
-                    let inside = (y0..y0 + out_h).contains(&y) && (x0..x0 + out_w).contains(&x);
-                    let rgba = if inside {
-                        frame.pixels[((y - y0) * fh / out_h) * fw + (x - x0) * fw / out_w]
-                    } else {
-                        BLACK
-                    };
-                    // SAFETY: y < 720 and x < 1280 stay inside the frame.
-                    unsafe {
-                        direct
-                            .dest
-                            .add(y * direct.pitch + x)
-                            .write(direct.pixel(rgba))
-                    };
-                }
-            }
+            // SAFETY: the direct frame holds TV_HEIGHT rows of `pitch` words, with TV_WIDTH shown.
+            let screen = unsafe {
+                std::slice::from_raw_parts_mut(
+                    direct.dest,
+                    direct.pitch * (TV_HEIGHT - 1) + TV_WIDTH,
+                )
+            };
+            crate::gui::blit::scale_into(
+                screen,
+                direct.pitch,
+                TV_WIDTH,
+                TV_HEIGHT,
+                &frame.pixels,
+                fw,
+                fh,
+                (x0, y0, out_w, out_h),
+                BLACK,
+                |pixel| direct.pixel(pixel),
+            );
             if let Some(overlay) = overlay {
                 for y in 0..overlay.height {
                     for x in 0..overlay.width {

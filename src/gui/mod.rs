@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod app;
+pub mod blit;
 pub mod canvas;
 pub mod font;
 pub mod nav;

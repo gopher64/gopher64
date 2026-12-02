@@ -34,6 +34,7 @@ pub struct Menu {
     repeater: Repeater,
     script: VecDeque<(u64, Scripted)>,
     frame: u64,
+    shown_screen: Option<u8>,
 }
 
 fn parse_script(text: &str) -> VecDeque<(u64, Scripted)> {
@@ -74,6 +75,7 @@ impl Menu {
             repeater: Repeater::default(),
             script,
             frame: 0,
+            shown_screen: None,
         }
     }
 
@@ -106,7 +108,16 @@ impl Menu {
         (navs, pause)
     }
 
-    pub fn present(&mut self) {
+    /// Draws and shows the menu, but only when something changed. Drawing the 1280x720 canvas and
+    /// writing both screens costs far more than the rest of a menu frame on the Wii U, so a menu
+    /// that nobody touches is left alone. Every half second it is refreshed anyway.
+    pub fn present(&mut self, active: bool) {
+        let screen = self.gui.screen_id();
+        let changed = self.shown_screen != Some(screen);
+        if !(active || changed || self.gui.has_toast() || self.frame.is_multiple_of(30)) {
+            return;
+        }
+        self.shown_screen = Some(screen);
         display::present_canvas(self.gui.render());
     }
 }
@@ -152,6 +163,7 @@ pub fn pause(device: &mut device::Device, frame: Option<(&[u32], usize, usize)>)
         }
         let action = with(|m| {
             let (navs, _) = m.poll();
+            let active = !navs.is_empty();
             let mut last = Action::None;
             for nav in navs {
                 let action = m.gui.handle(nav);
@@ -160,7 +172,7 @@ pub fn pause(device: &mut device::Device, frame: Option<(&[u32], usize, usize)>)
                     break;
                 }
             }
-            m.present();
+            m.present(active);
             last
         });
         match action {

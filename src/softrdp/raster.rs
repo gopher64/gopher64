@@ -110,6 +110,10 @@ struct Prim {
     /// The blender runs only when forced (AA coverage blending is not modelled).
     blend: bool,
     fog: [i32; 4],
+    /// Combiner selectors, prim and env colours: fixed for the whole primitive.
+    combiner: [pixel::Cycle; 2],
+    prim_color: [i32; 4],
+    env_color: [i32; 4],
 }
 
 impl Prim {
@@ -137,6 +141,9 @@ impl Prim {
             alpha_compare: m2 & 1 != 0,
             blend: m2 & (1 << 14) != 0,
             fog: pixel::rgba(st.fog_color),
+            combiner: pixel::decode_combine(st.combine),
+            prim_color: pixel::rgba(st.prim_color),
+            env_color: pixel::rgba(st.env_color),
         }
     }
 }
@@ -220,8 +227,8 @@ fn draw_pixel(st: &State, ram: &mut Rdram, p: &Prim, x: i32, y: i32, v: &Vals) {
     }
 
     let mut inputs = Inputs {
-        prim: pixel::rgba(st.prim_color),
-        env: pixel::rgba(st.env_color),
+        prim: p.prim_color,
+        env: p.env_color,
         ..Inputs::default()
     };
     if p.shade.is_some() {
@@ -245,7 +252,7 @@ fn draw_pixel(st: &State, ram: &mut Rdram, p: &Prim, x: i32, y: i32, v: &Vals) {
         }
     }
 
-    let color = pixel::combine(st, &inputs, p.cycles);
+    let color = pixel::combine_with(&p.combiner, &inputs, p.cycles);
     if p.alpha_compare && color[3] < inputs.env[3] {
         return;
     }
