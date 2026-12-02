@@ -111,6 +111,21 @@ to drive the menu without a controller.
 | Netplay, RetroAchievements, USB, Game Boy cart | Not available on the Wii U |
 | Speed on real hardware | Not measured |
 
+## Games seen so far
+
+Looked at on the desktop test harness, not on a console. The software RDP is shared, so a console should draw the same pictures, only slower.
+
+| Game | What was seen |
+| --- | --- |
+| Banjo-Kazooie (Europe) | Title screen, intro and gameplay look right |
+| Banjo-Tooie (Europe, USA) | Title screen and gameplay look right, with a few thin lines on some surfaces |
+| Jet Force Gemini (Europe) | Title screen and intro look right, with smeared columns at the left and right edges |
+| Majora's Mask (Europe) | Opening scene looks right |
+| Conker's Bad Fur Day (Europe) | The room and the file menu look right, but characters are drawn black: a texture that the game builds at run time comes out as garbage. Cause not found |
+| Pokemon Stadium 2 (Europe) | Title screen and stadium look right, with short bursts of noise on some transitions |
+
+All of them show a few frames of noise right after boot, before the game draws anything.
+
 ## How it is built
 
 | Path | Content |
