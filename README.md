@@ -14,7 +14,7 @@ desktop to the upstream project.
 > the software RDP draws recognisable pictures on the desktop. On a real console the menu is slow
 > and games run far below playable speed, with rendering glitches and at the N64's native low
 > resolution. The emulator core runs as an interpreter on a CPU that is much slower than what it was
-> written for, so reaching playable speed needs a different approach, not tuning. See [Status](#status).
+> written for, so reaching playable speed needs a different approach, not tuning (see [docs/PERFORMANCE_PLAN.md](docs/PERFORMANCE_PLAN.md)). See [Status](#status).
 
 ## Screens
 
