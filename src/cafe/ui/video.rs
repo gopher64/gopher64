@@ -67,8 +67,9 @@ pub fn log_calibration() {
     black_box(x);
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     let line = format!(
-        "calibration iterations={ITERATIONS} ms={ms:.1} million_per_s={:.1}\n",
-        f64::from(ITERATIONS) / ms / 1000.0
+        "calibration iterations={ITERATIONS} ms={ms:.1} million_per_s={:.1} rdp_thread={}\n",
+        f64::from(ITERATIONS) / ms / 1000.0,
+        cafe::menu::settings().rdp_thread
     );
     use std::io::Write;
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -147,7 +148,11 @@ fn with_rdp<R>(f: impl FnOnce(&mut SoftRdp) -> R) -> Option<R> {
 pub fn init(device: &mut device::Device, _netplay: bool) {
     cafe::display::init();
     let info = gfx_info(device);
-    *RDP.lock().unwrap() = Some(SoftRdp::new(info));
+    let mut rdp = SoftRdp::new(info);
+    if cafe::menu::settings().rdp_thread {
+        println!("softrdp thread: {}", rdp.enable_thread());
+    }
+    *RDP.lock().unwrap() = Some(rdp);
     *PERF.lock().unwrap() = Some(Perf {
         since: Instant::now(),
         frames: 0,
@@ -319,10 +324,15 @@ pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {
     with_rdp(|rdp| rdp.translate_busy_until(old_count, new_count));
 }
 
-// The software RDP runs commands synchronously, so there is never a pending access to wait for.
-pub fn check_rdram_read(_address: u32, _length: u32) {}
+// With the drawing on its own thread, an access to RDRAM the drawing may be using has to wait for it.
+// When nothing is in flight this is a single atomic load.
+pub fn check_rdram_read(address: u32, length: u32) {
+    crate::softrdp::thread::before_access(address, length);
+}
 
-pub fn check_rdram_write(_address: u32, _length: u32) {}
+pub fn check_rdram_write(address: u32, length: u32) {
+    crate::softrdp::thread::before_access(address, length);
+}
 
 pub fn onscreen_message(message: &str, _milliseconds: MESSAGE_LENGTH) {
     println!("[osd] {message}");

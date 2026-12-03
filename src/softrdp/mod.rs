@@ -19,6 +19,7 @@ mod raster;
 mod sample;
 mod state;
 mod texture;
+pub mod thread;
 mod vi;
 
 #[cfg(test)]
@@ -57,6 +58,12 @@ const DPC_STATUS_XBUS_DMEM_DMA: u32 = 1;
 const VI_REGS: usize = 14;
 
 pub struct SoftRdp {
+    /// Draws on another thread when set (see `thread`).
+    worker: Option<thread::Worker>,
+    /// Commands collected for the worker during one `process_commands` call.
+    queue: Vec<u32>,
+    /// Wait for each scanout, so the frames come out in step with the emulation (for tests).
+    blocking_frames: bool,
     info: GfxInfo,
     vi: [u32; VI_REGS],
     frame: Frame,
@@ -68,6 +75,9 @@ pub struct SoftRdp {
 impl SoftRdp {
     pub fn new(info: GfxInfo) -> Self {
         Self {
+            worker: None,
+            queue: Vec::new(),
+            blocking_frames: false,
             info,
             vi: [0; VI_REGS],
             frame: Frame::default(),
@@ -78,7 +88,37 @@ impl SoftRdp {
 
     /// Rebinds the machine pointers (after a savestate load the device may have moved).
     pub fn set_gfx_info(&mut self, info: GfxInfo) {
+        // The worker holds the RDRAM pointer, so it is restarted on the new one, keeping its state.
+        let saved = self.worker.as_mut().and_then(thread::Worker::state);
+        let threaded = self.worker.take().is_some();
         self.info = info;
+        if threaded
+            && self.enable_thread()
+            && let (Some(worker), Some(state)) = (self.worker.as_mut(), saved)
+        {
+            worker.set_state(state);
+        }
+    }
+
+    /// With the drawing threaded, makes `render_frame` wait for its own frame instead of showing
+    /// the newest finished one. Slower, but each frame is the one the emulation just finished.
+    pub fn set_blocking_frames(&mut self, blocking: bool) {
+        self.blocking_frames = blocking;
+    }
+
+    /// Moves the drawing to its own thread. Returns false, leaving everything as it was, if
+    /// another threaded RDP already runs in this process.
+    ///
+    /// The threaded and the direct RDP draw the same pixels. What changes is when: the emulated
+    /// machine waits for the drawing only when it touches RDRAM the drawing may be using.
+    pub fn enable_thread(&mut self) -> bool {
+        if self.worker.is_none() {
+            // SAFETY: `GfxInfo` keeps the RDRAM pointer valid for as long as this RDP exists, and
+            // the worker is dropped (joined) with it or restarted when the pointer changes.
+            self.worker =
+                unsafe { thread::Worker::start(self.info.rdram, self.info.rdram_size as usize) };
+        }
+        self.worker.is_some()
     }
 
     /// Mirrors a write to a VI register (`reg` is the register index, 0 = VI_STATUS).
@@ -107,17 +147,42 @@ impl SoftRdp {
             let dmem = Dmem::new(dmem_bytes);
             let dmem = (status & DPC_STATUS_XBUS_DMEM_DMA != 0).then_some(&dmem);
 
-            let Some(outcome) = cmd::process(
-                &mut self.state,
-                &mut ram,
-                dmem,
-                current,
-                end,
-                now,
-                &mut self.words,
-            ) else {
+            let mut ranges = thread::Ranges::default();
+            let outcome = if self.worker.is_some() {
+                self.queue.clear();
+                cmd::process_into(
+                    &mut self.state,
+                    &mut ram,
+                    dmem,
+                    current,
+                    end,
+                    now,
+                    &mut self.words,
+                    &mut cmd::Sink::Queue {
+                        words: &mut self.queue,
+                        ranges: &mut ranges,
+                    },
+                )
+            } else {
+                cmd::process(
+                    &mut self.state,
+                    &mut ram,
+                    dmem,
+                    current,
+                    end,
+                    now,
+                    &mut self.words,
+                )
+            };
+            let Some(outcome) = outcome else {
                 return 0;
             };
+            if let Some(worker) = self.worker.as_mut()
+                && !self.queue.is_empty()
+            {
+                let words = std::mem::take(&mut self.queue);
+                worker.submit(words, &ranges, self.state.skip_draw);
+            }
             *info.dpc_current = end;
             if outcome.incomplete {
                 *info.dpc_start = end;
@@ -134,6 +199,22 @@ impl SoftRdp {
 
     /// Scans the VI framebuffer out into [`SoftRdp::frame`] using the registers set so far.
     pub fn render_frame(&mut self) {
+        // With the drawing on its own thread the scanout is queued behind the drawing and the
+        // newest finished frame is taken without waiting, so what is shown is a frame old.
+        if let Some(worker) = self.worker.as_mut() {
+            let kind = self.vi[0] & 3;
+            let stride = (self.vi[2] & 0xFFF).max(1);
+            let bytes = stride * if kind == 3 { 4 } else { 2 } * 480;
+            let origin = self.vi[1] & 0xFF_FFFF;
+            worker.scanout(self.vi, self.info.pal, (origin, origin + bytes));
+            if self.blocking_frames {
+                thread::wait_idle();
+            }
+            if let Some(frame) = worker.take_frame() {
+                self.frame = frame;
+            }
+            return;
+        }
         let info = self.info;
         // SAFETY: as in `process_commands`; the framebuffer is only read here.
         let rdram = unsafe { std::slice::from_raw_parts_mut(info.rdram, info.rdram_size as usize) };
@@ -157,7 +238,11 @@ impl SoftRdp {
         STATE_SIZE + VI_REGS * 4
     }
 
-    pub fn save_state(&self, out: &mut [u8]) {
+    pub fn save_state(&mut self, out: &mut [u8]) {
+        // Texture memory lives in the worker.
+        if let Some(state) = self.worker.as_mut().and_then(thread::Worker::state) {
+            self.state.tmem.copy_from_slice(&state.tmem[..]);
+        }
         self.state.save(&mut out[..STATE_SIZE]);
         for (i, value) in self.vi.iter().enumerate() {
             let at = STATE_SIZE + 4 * i;
@@ -173,6 +258,10 @@ impl SoftRdp {
         for (i, value) in self.vi.iter_mut().enumerate() {
             let at = STATE_SIZE + 4 * i;
             *value = u32::from_le_bytes([input[at], input[at + 1], input[at + 2], input[at + 3]]);
+        }
+        // The worker draws from its own copy of the state.
+        if let Some(worker) = self.worker.as_mut() {
+            worker.set_state(Box::new(self.state.clone()));
         }
     }
 }

@@ -69,6 +69,10 @@ pub struct GuiSettings {
     pub overclock: bool,
     pub expansion_pak: bool,
     pub state_slot: u8,
+    /// Draw on a second thread (a second core on the Wii U). Off by default: it gives identical
+    /// pictures and a few percent more speed on a desktop, but it has not been measured on a
+    /// console. Not in the menu; set `"rdp_thread": true` in `config/interface.json` to try it.
+    pub rdp_thread: bool,
 }
 
 impl Default for GuiSettings {
@@ -80,6 +84,7 @@ impl Default for GuiSettings {
             overclock: false,
             expansion_pak: true,
             state_slot: 0,
+            rdp_thread: false,
         }
     }
 }
@@ -163,5 +168,17 @@ mod tests {
         assert_eq!(Scaling::Fit.next(true), Scaling::Integer);
         assert_eq!(Scaling::Fit.next(false), Scaling::Stretch);
         assert_eq!(Scaling::Stretch.next(true), Scaling::Fit);
+    }
+
+    #[test]
+    fn the_drawing_thread_is_off_by_default_and_read_from_json() {
+        assert!(!GuiSettings::default().rdp_thread);
+        let parsed: GuiSettings = serde_json::from_str(r#"{"rdp_thread": true}"#).unwrap();
+        assert!(parsed.rdp_thread);
+        assert_eq!(
+            parsed.volume,
+            GuiSettings::default().volume,
+            "other fields keep their defaults"
+        );
     }
 }

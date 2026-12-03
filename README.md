@@ -111,6 +111,10 @@ to drive the menu without a controller.
 | Netplay, RetroAchievements, USB, Game Boy cart | Not available on the Wii U |
 | Speed on real hardware | Not measured |
 
+## Drawing on a second core (experimental)
+
+The software renderer can run on its own thread, which on the Wii U is a second core. It is off by default. Set `"rdp_thread": true` in `sd:/wiiu/apps/Gopher64/config/interface.json` to try it (create the file with just that line if it does not exist). On a desktop, with the same frames out (checked frame by frame on five games), it was about 9 percent faster. It has not been measured on a console, so it is not known whether it helps there. `perf.log` records whether it was on.
+
 ## Games seen so far
 
 Looked at on the desktop test harness, not on a console. The software RDP is shared, so a console should draw the same pictures, only slower.

@@ -41,8 +41,14 @@ mod soft {
             pal: device.cart.pal,
         };
         std::fs::create_dir_all(&dir).unwrap();
+        let mut rdp = SoftRdp::new(info);
+        if std::env::var_os("GOPHER64_SOFTRDP_THREAD").is_some() {
+            println!("softrdp thread: {}", rdp.enable_thread());
+            // Hashing frames needs them in step with the emulation.
+            rdp.set_blocking_frames(std::env::var_os("GOPHER64_FRAME_HASH").is_some());
+        }
         *HARNESS.lock().unwrap() = Some(Harness {
-            rdp: SoftRdp::new(info),
+            rdp,
             dir: dir.into(),
             shown: 0,
         });
@@ -54,6 +60,12 @@ mod soft {
 
     pub fn present(h: &mut Harness) {
         let frame = h.rdp.frame();
+        if std::env::var_os("GOPHER64_FRAME_HASH").is_some() {
+            let hash = frame.pixels.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, p| {
+                (h ^ u64::from(*p)).wrapping_mul(0x0000_0100_0000_01b3)
+            });
+            println!("frame-hash {} {:016x}", h.shown, hash);
+        }
         if h.shown.is_multiple_of(30) && frame.width != 0 {
             let mut out = format!("P6\n{} {}\n255\n", frame.width, frame.height).into_bytes();
             for p in &frame.pixels {
@@ -291,6 +303,15 @@ pub fn pause_loop(ui: &mut ui::Ui, frame_time: f64) {
 pub fn check_callback(device: &mut device::Device) -> (bool, bool) {
     let mut speed_limiter_toggled = false;
     let callback = unsafe { rdp_check_callback() };
+    // Test harness: run as fast as possible to measure the emulator, not the frame limiter.
+    #[cfg(feature = "softrdp")]
+    let callback = {
+        let mut callback = callback;
+        if std::env::var_os("GOPHER64_NO_LIMIT").is_some() {
+            callback.enable_speedlimiter = false;
+        }
+        callback
+    };
     device.cpu.running = callback.emu_running;
     if device.netplay.is_none() && device.bk2_playback.is_none() {
         if callback.save_state {
@@ -377,6 +398,7 @@ pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {
 pub fn check_rdram_read(address: u32, length: u32) {
     #[cfg(feature = "softrdp")]
     if soft::with(|_| ()).is_some() {
+        crate::softrdp::thread::before_access(address, length);
         return;
     }
     unsafe { rdp_check_rdram(address, length, false) }
@@ -386,6 +408,7 @@ pub fn check_rdram_read(address: u32, length: u32) {
 pub fn check_rdram_write(address: u32, length: u32) {
     #[cfg(feature = "softrdp")]
     if soft::with(|_| ()).is_some() {
+        crate::softrdp::thread::before_access(address, length);
         return;
     }
     unsafe { rdp_check_rdram(address, length, true) }

@@ -9,6 +9,7 @@ pub const MAX_PARTIAL_WORDS: usize = 44;
 
 pub const TMEM_SIZE: usize = 4096;
 
+#[derive(Clone)]
 pub struct State {
     /// Texture memory, bytes in N64 order (a 64-bit TMEM word is 8 consecutive bytes).
     pub tmem: Box<[u8; TMEM_SIZE]>,

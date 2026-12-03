@@ -6,10 +6,11 @@ use super::mem::{Dmem, Rdram};
 use super::raster;
 use super::state::State;
 use super::texture;
+use super::thread::Ranges;
 
 /// Command length in doublewords for a 6-bit opcode: triangles carry their coefficient blocks,
 /// texture rectangles carry a second doubleword, everything else is one doubleword.
-fn cmd_len(op: usize) -> usize {
+pub fn cmd_len(op: usize) -> usize {
     match op {
         0x08..=0x0F => [4, 6, 12, 14, 12, 14, 20, 22][op - 0x08],
         0x24 | 0x25 => 2,
@@ -52,6 +53,18 @@ impl Scissor {
     }
 }
 
+/// Where the commands of a list go.
+pub enum Sink<'a> {
+    /// Run them here, drawing as they go.
+    Direct,
+    /// Do the timing and register work here and collect the commands for a drawing thread,
+    /// with the RDRAM ranges they may touch.
+    Queue {
+        words: &'a mut Vec<u32>,
+        ranges: &'a mut Ranges,
+    },
+}
+
 /// What `process` did, for the caller to apply to DPC_START/DPC_CURRENT.
 pub struct Outcome {
     /// CPU cycles from `now` to the DP interrupt, 0 when no full sync ran.
@@ -78,6 +91,21 @@ pub fn process(
     end: u32,
     now: u64,
     buf: &mut Vec<u32>,
+) -> Option<Outcome> {
+    process_into(st, ram, dmem, current, end, now, buf, &mut Sink::Direct)
+}
+
+/// Like `process`, with the choice of where the commands go.
+#[allow(clippy::too_many_arguments)]
+pub fn process_into(
+    st: &mut State,
+    ram: &mut Rdram,
+    dmem: Option<&Dmem>,
+    current: u32,
+    end: u32,
+    now: u64,
+    buf: &mut Vec<u32>,
+    sink: &mut Sink,
 ) -> Option<Outcome> {
     let cur = current & 0x00FF_FFF8;
     let end = end & 0x00FF_FFF8;
@@ -136,7 +164,15 @@ pub fn process(
             // SyncFull: the interrupt fires once the queued work is done.
             interrupt = st.busy_until - now;
         }
-        execute(st, ram, op as u32, words);
+        match sink {
+            Sink::Direct => execute(st, ram, op as u32, words),
+            Sink::Queue { words: out, ranges } => {
+                if !apply_regs(st, op as u32, words) {
+                    add_ranges(st, op as u32, words, ranges);
+                }
+                out.extend_from_slice(words);
+            }
+        }
         index += n;
     }
 
@@ -153,24 +189,19 @@ pub fn process(
     })
 }
 
-/// Runs one decoded command. `words` holds exactly the command's words.
-fn execute(st: &mut State, ram: &mut Rdram, op: u32, w: &[u32]) {
+/// Latches a register command (SET_*) and returns true. Returns false, doing nothing, for the
+/// commands that draw or load, which the caller runs with `execute`.
+fn apply_regs(st: &mut State, op: u32, w: &[u32]) -> bool {
     let (w1, w2) = (w[0], w[1]);
     match op {
-        0x08..=0x0F => raster::triangle(st, ram, op, w),
-        0x24 | 0x25 => raster::texture_rectangle(st, ram, w, op == 0x25),
         0x2A => st.key_gb = w2,
         0x2B => st.key_r = w2,
         0x2C => st.convert = w1,
         0x2D => st.scissor = [w1, w2],
         0x2E => st.prim_depth = w2,
         0x2F => st.other_modes = [w1, w2],
-        0x30 => texture::load_tlut(st, ram, w1, w2),
         0x32 => st.tile_sizes[((w2 >> 24) & 7) as usize] = [w1, w2],
-        0x33 => texture::load_block(st, ram, w1, w2),
-        0x34 => texture::load_tile(st, ram, w1, w2),
         0x35 => st.tiles[((w2 >> 24) & 7) as usize] = [w1, w2],
-        0x36 => raster::fill_rectangle(st, ram, w1, w2),
         0x37 => st.fill_color = w2,
         0x38 => st.fog_color = w2,
         0x39 => st.blend_color = w2,
@@ -180,6 +211,82 @@ fn execute(st: &mut State, ram: &mut Rdram, op: u32, w: &[u32]) {
         0x3D => st.texture_image = [w1, w2],
         0x3E => st.z_image = w2 & 0xFF_FFFF,
         0x3F => st.color_image = [w1, w2],
+        _ => return false,
+    }
+    true
+}
+
+/// Runs one decoded command. `words` holds exactly the command's words.
+pub fn execute(st: &mut State, ram: &mut Rdram, op: u32, w: &[u32]) {
+    if apply_regs(st, op, w) {
+        return;
+    }
+    let (w1, w2) = (w[0], w[1]);
+    match op {
+        0x08..=0x0F => raster::triangle(st, ram, op, w),
+        0x24 | 0x25 => raster::texture_rectangle(st, ram, w, op == 0x25),
+        0x30 => texture::load_tlut(st, ram, w1, w2),
+        0x33 => texture::load_block(st, ram, w1, w2),
+        0x34 => texture::load_tile(st, ram, w1, w2),
+        0x36 => raster::fill_rectangle(st, ram, w1, w2),
+        _ => {}
+    }
+}
+
+/// Adds to `ranges` the RDRAM `execute` may read or write for this command. Too wide is fine, too
+/// narrow is not: it decides when the emulated machine has to wait for the drawing thread.
+fn add_ranges(st: &State, op: u32, w: &[u32], ranges: &mut Ranges) {
+    let sc = Scissor::from_words(st.scissor);
+    match op {
+        // Drawing writes the colour image, and reads and writes the Z image, on the rows the
+        // primitive covers inside the scissor.
+        0x08..=0x0F | 0x24 | 0x25 | 0x36 if !st.skip_draw => {
+            let (yh, yl) = match op {
+                0x08..=0x0F => (sext14(w[1]) >> 2, sext14(w[0]) >> 2),
+                _ => ((w[1] & 0xFFF) as i32 >> 2, (w[0] & 0xFFF) as i32 >> 2),
+            };
+            // One row of slack at the bottom: fills and copies include their last row.
+            let top = yh.max(sc.yh).max(0) as u32;
+            let bottom = (yl + 1).min(sc.yl + 1).max(0) as u32;
+            if bottom > top {
+                let width = (st.color_image[0] & 0x3FF) + 1;
+                let bpp = [1, 1, 2, 4][fb_size(st) as usize];
+                let base = st.color_image[1] & 0xFF_FFFF;
+                ranges.add(base + top * width * bpp, base + bottom * width * bpp);
+                if st.z_image != 0 {
+                    ranges.add(
+                        st.z_image + top * width * 2,
+                        st.z_image + bottom * width * 2,
+                    );
+                }
+            }
+        }
+        // Loads read the texture image.
+        0x30 => {
+            let sl = ((w[0] >> 12) & 0xFFF) >> 2;
+            let sh = ((w[1] >> 12) & 0xFFF) >> 2;
+            let base = st.texture_image[1] & 0xFF_FFFF;
+            ranges.add(base + sl * 2, base + (sh + 1) * 2 + 8);
+        }
+        0x33 | 0x34 => {
+            let bits = 4u32 << ((st.texture_image[0] >> 19) & 3);
+            let base = st.texture_image[1] & 0xFF_FFFF;
+            if op == 0x33 {
+                let (sl, sh) = ((w[0] >> 12) & 0xFFF, (w[1] >> 12) & 0xFFF);
+                ranges.add(
+                    base + sl * bits / 8,
+                    base + ((sh + 1) * bits).div_ceil(8) + 8,
+                );
+            } else {
+                let (sl, tl) = (((w[0] >> 12) & 0xFFF) >> 2, (w[0] & 0xFFF) >> 2);
+                let th = (w[1] & 0xFFF) >> 2;
+                let row_bytes = ((st.texture_image[0] & 0x3FF) + 1) * bits / 8;
+                ranges.add(
+                    base + tl * row_bytes + sl * bits / 8,
+                    base + (th + 1) * row_bytes + 8,
+                );
+            }
+        }
         _ => {}
     }
 }

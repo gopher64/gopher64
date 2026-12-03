@@ -772,3 +772,102 @@ fn skipped_frames_still_take_their_time_and_raise_the_sync_interrupt() {
         "the busy time does not depend on whether pixels were written"
     );
 }
+
+/// The drawing thread and its barrier are shared by the whole process, so the tests that start
+/// one take this lock.
+static THREAD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn threaded_list() -> Vec<u32> {
+    cat(&[
+        &color_image_32(),
+        &other_modes_1cycle(0),
+        &scissor_words(),
+        &set_prim(0x1122_33FF),
+        &combine_prim(),
+        &rect_triangle(0x08),
+        &sync_full(),
+    ])
+}
+
+#[test]
+fn drawing_on_a_second_thread_gives_the_same_pixels_and_timing() {
+    let _guard = THREAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let list = threaded_list();
+    let mut direct = Harness::new();
+    let direct_interrupt = direct.submit(LIST_ADDR, &list, 0);
+
+    let mut threaded = Harness::new();
+    assert!(threaded.rdp.enable_thread());
+    let threaded_interrupt = threaded.submit(LIST_ADDR, &list, 0);
+    crate::softrdp::thread::wait_idle();
+
+    assert_eq!(
+        direct_interrupt, threaded_interrupt,
+        "the busy time does not depend on the thread"
+    );
+    for (x, y) in [(2, 2), (11, 9), (1, 5), (12, 5), (5, 10), (6, 6)] {
+        assert_eq!(
+            pixel32(&mut threaded, x, y),
+            pixel32(&mut direct, x, y),
+            "pixel ({x}, {y})"
+        );
+    }
+    assert_eq!(pixel32(&mut threaded, 6, 6), 0x1122_33FF);
+}
+
+#[test]
+fn an_access_to_drawn_memory_waits_for_the_drawing() {
+    let _guard = THREAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = Harness::new();
+    assert!(h.rdp.enable_thread());
+    // Many triangles, so the worker is still busy when the list returns.
+    let mut parts: Vec<Vec<u32>> = vec![
+        color_image_32().to_vec(),
+        other_modes_1cycle(0).to_vec(),
+        scissor_words().to_vec(),
+        set_prim(0x1122_33FF).to_vec(),
+        combine_prim().to_vec(),
+    ];
+    for _ in 0..400 {
+        parts.push(rect_triangle(0x08));
+    }
+    parts.push(sync_full().to_vec());
+    let refs: Vec<&[u32]> = parts.iter().map(Vec::as_slice).collect();
+    let list = cat(&refs);
+    assert!(h.submit(LIST_ADDR, &list, 0) > 0);
+    // Asking for the colour image must wait, with no explicit wait_idle.
+    crate::softrdp::thread::before_access(FB_ADDR, 0x1000);
+    assert_eq!(pixel32(&mut h, 6, 6), 0x1122_33FF);
+}
+
+#[test]
+fn a_second_threaded_rdp_does_not_start_while_one_runs() {
+    let _guard = THREAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut first = Harness::new();
+    assert!(first.rdp.enable_thread());
+    let mut second = Harness::new();
+    assert!(
+        !second.rdp.enable_thread(),
+        "the barrier is shared, so there can be only one"
+    );
+}
+
+#[test]
+fn skipped_frames_stay_skipped_on_the_worker() {
+    let _guard = THREAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = Harness::new();
+    assert!(h.rdp.enable_thread());
+    h.rdp.set_skip_draw(true);
+    assert!(h.submit(LIST_ADDR, &threaded_list(), 0) > 0);
+    crate::softrdp::thread::wait_idle();
+    assert_eq!(pixel32(&mut h, 6, 6), 0, "nothing is drawn while skipping");
+    h.rdp.set_skip_draw(false);
+    let again = cat(&[&rect_triangle(0x08), &sync_full()]);
+    assert!(h.submit(LIST_ADDR, &again, 100_000) > 0);
+    crate::softrdp::thread::wait_idle();
+    assert_eq!(
+        pixel32(&mut h, 6, 6),
+        0x1122_33FF,
+        "state set during the skipped frame still applies"
+    );
+}
