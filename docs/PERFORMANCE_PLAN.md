@@ -13,6 +13,8 @@ Desktop profile of Banjo-Kazooie, share of the time the emulator is busy (an app
 | Emulated CPU, events, caches | about 20 percent |
 | Showing the frame, VI scanout, other | the rest |
 
+Profile in the mode the Wii U uses (`scalar-simd`, no SIMD), same game, measured with `sample` on the desktop, share of the emulator's own CPU time: RSP 41 percent (the vector unit alone is about 25, because every SSE operation is emulated with scalar loops), software RDP 35 percent, emulated CPU 11 percent, events and caches 8 percent. So on the console the RSP weighs more than the table above suggests, and a high level RSP (option 4) or a native vector path for PowerPC matters more than the first estimate said. Texture sampling is the largest single RDP function. Skipping the shuffle when the vector element is 0 or 1 gave no measurable gain (2241 and 2308 frames in 30 seconds against 2270), so small tweaks to the vector unit are not the way.
+
 Done already: per pixel work removed from showing frames (about 2.4 times faster in Cemu on early frames), idle menu redraws removed, combiner decoded once per primitive.
 
 ## Options, in the order a decision would make sense
