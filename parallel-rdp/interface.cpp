@@ -177,35 +177,52 @@ static void mark_primitive(int32_t x0, int32_t x1, int32_t y0, int32_t y1) {
   uint64_t stamp = mark_stamp();
 
   y1 = std::min(y1, rdp_device.scissor_y_last);
+  // First row the RDP can touch: primitives are clipped to the scissor top
+  // (Renderer::allocate_span_jobs / compute_conservative_max_num_tiles).
+  int32_t scissor_top = std::max(rdp_device.scissor_yh, 0);
 
   bool fallback = !processor->is_rdram_host_coherent();
   bool upscaled = gfx_info.upscale > 1;
   if (y1 >= 0 && (upscaled || fallback)) {
     using Access = RdramTracker::Access;
+    if (fallback) {
+      // Whole rows are tracked, but only from the scissor top down: the
+      // RDP cannot touch anything above it, and games can keep live data
+      // in the scissored-out rows. GPU writes only reach host memory
+      // through the per-pixel write mask, which stays zero for pixels the
+      // scissor clipped away.
+      if (y1 >= scissor_top) {
+        uint32_t stride = fb.framebuffer_width;
+        uint32_t offset = stride * uint32_t(scissor_top);
+        uint32_t size = stride * uint32_t(y1 - scissor_top + 1);
+        color_access.mark(color_base + offset * bytes, size * bytes, stamp,
+                          Access::Write, !synchronous_rdram_uploads);
+        if (fb.depth_update && fb.depthbuffer_address != fb.framebuffer_address)
+          depth_writes.mark(depth_base + offset * 2, size * 2, stamp,
+                            Access::Write, !synchronous_rdram_uploads);
+        else if (upscaled || !synchronous_rdram_uploads || fb.depth_compare ||
+                 fb.depth_update)
+          depth_reads.mark(depth_base + offset * 2, size * 2, stamp,
+                           Access::Read, !synchronous_rdram_uploads);
+      }
+      return;
+    }
     uint32_t pixels = fb.framebuffer_width * uint32_t(y1 + 1);
     uint32_t depth_size = 2u * pixels;
-    color_access.mark(color_base, pixels * bytes, stamp,
-                      fallback ? Access::Write : Access::Read,
-                      fallback && !synchronous_rdram_uploads);
-    if (fallback && fb.depth_update &&
-        fb.depthbuffer_address != fb.framebuffer_address) {
-      depth_writes.mark(depth_base, depth_size, stamp, Access::Write,
-                        !synchronous_rdram_uploads);
-    } else if (upscaled || !synchronous_rdram_uploads ||
-               fb.depth_compare || fb.depth_update) {
+    color_access.mark(color_base, pixels * bytes, stamp, Access::Read, false);
+    if (upscaled || !synchronous_rdram_uploads || fb.depth_compare ||
+        fb.depth_update) {
       // Direct import exposes the padding read by the word-aligned pre/post
       // passes. The tracker block already covers the aligned-down start.
-      if (!fallback &&
-          (fb.framebuffer_address & ~3u) != (fb.depthbuffer_address & ~3u)) {
+      if ((fb.framebuffer_address & ~3u) != (fb.depthbuffer_address & ~3u)) {
         uint32_t pixel_mask = (4u >> color_size_log2) - 1u;
         uint32_t aligned_pixels = (pixels + pixel_mask) & ~pixel_mask;
         uint32_t aligned_end = (depth_base & ~3u) + 2u * aligned_pixels;
-        depth_size = std::max(depth_base + depth_size, aligned_end) - depth_base;
+        depth_size =
+            std::max(depth_base + depth_size, aligned_end) - depth_base;
       }
-      depth_reads.mark(depth_base, depth_size, stamp, Access::Read, fallback);
+      depth_reads.mark(depth_base, depth_size, stamp, Access::Read, false);
     }
-    if (fallback)
-      return;
   }
 
   // The renderer includes the right scissor pixel in fill and copy modes.
@@ -218,15 +235,15 @@ static void mark_primitive(int32_t x0, int32_t x1, int32_t y0, int32_t y1) {
   if (x1 < x0 || y1 < y0)
     return;
 
-  rdram_tracker.mark_rect(color_base, fb.framebuffer_width, bytes, x0, x1,
-                          y0, y1, RdramTracker::Access::Write, stamp);
+  rdram_tracker.mark_rect(color_base, fb.framebuffer_width, bytes, x0, x1, y0,
+                          y1, RdramTracker::Access::Write, stamp);
 
   if (fb.depth_update)
-    rdram_tracker.mark_rect(depth_base, fb.framebuffer_width, 2, x0,
-                            x1, y0, y1, RdramTracker::Access::Write, stamp);
+    rdram_tracker.mark_rect(depth_base, fb.framebuffer_width, 2, x0, x1, y0, y1,
+                            RdramTracker::Access::Write, stamp);
   else if (fb.depth_compare && !upscaled)
-    rdram_tracker.mark_rect(depth_base, fb.framebuffer_width, 2, x0,
-                            x1, y0, y1, RdramTracker::Access::Read, stamp);
+    rdram_tracker.mark_rect(depth_base, fb.framebuffer_width, 2, x0, x1, y0, y1,
+                            RdramTracker::Access::Read, stamp);
 }
 
 // Texture loads: parallel-rdp asks this about the RDRAM each TMEM upload
