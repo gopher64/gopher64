@@ -136,6 +136,7 @@ pub fn init(device: &mut device::Device, netplay: bool) {
             font_bytes.as_ptr() as *const std::ffi::c_void,
             font_bytes.len(),
             device.ui.storage.save_state_slot,
+            device.ui.speed_limiter.enabled,
         ) {
             panic!("Failed to init parallel-rdp.");
         }
