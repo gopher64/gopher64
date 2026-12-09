@@ -551,7 +551,8 @@ static ImageHandle create_message_image(Vulkan::Device &device, int width,
 }
 
 bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
-              size_t font_size, uint32_t save_state_slot) {
+              size_t font_size, uint32_t save_state_slot,
+              bool enable_speedlimiter) {
   memset(&rdp_device, 0, sizeof(RDP_DEVICE));
   memset(&callback, 0, sizeof(CALL_BACK));
 
@@ -622,7 +623,7 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
   wsi->begin_frame();
 
   callback.emu_running = true;
-  callback.enable_speedlimiter = true;
+  callback.enable_speedlimiter = enable_speedlimiter;
   callback.paused = false;
   callback.save_state_slot = save_state_slot;
   crop_letterbox = false;

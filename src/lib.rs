@@ -27,6 +27,12 @@ pub struct Args {
     pub overclock: Option<bool>,
     #[arg(long)]
     pub disable_expansion_pak: Option<bool>,
+    #[arg(
+        long,
+        conflicts_with = "netplay_server_addr",
+        help = "Disable the speed limiter and run as fast as possible"
+    )]
+    pub disable_speed_limiter: bool,
     #[arg(long, value_name = "CHEATS_FILE", hide = true)]
     pub cheats: Option<String>,
     #[arg(long, value_name = "NETPLAY_SERVER_ADDR", hide = true)]
@@ -184,6 +190,10 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
             .transpose()?;
         let mut device = device::Device::new(true);
         device.bk2_playback = playback;
+
+        if args.disable_speed_limiter {
+            device.ui.speed_limiter.enabled = false;
+        }
 
         device.ui.config.ui.recent_roms.retain(|x| *x != game);
         device.ui.config.ui.recent_roms.insert(0, game);
