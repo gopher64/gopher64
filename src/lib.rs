@@ -27,7 +27,11 @@ pub struct Args {
     pub overclock: Option<bool>,
     #[arg(long)]
     pub disable_expansion_pak: Option<bool>,
-    #[arg(long, help = "Disable the speed limiter and run as fast as possible")]
+    #[arg(
+        long,
+        conflicts_with = "netplay_server_addr",
+        help = "Disable the speed limiter and run as fast as possible"
+    )]
     pub disable_speed_limiter: bool,
     #[arg(long, value_name = "CHEATS_FILE", hide = true)]
     pub cheats: Option<String>,
