@@ -43,15 +43,16 @@ public:
   // draw that writes part of a 32-byte sector is a read-modify-write of the
   // whole sector, so the GPU can also rewrite the sector's untouched bytes
   // with the contents it read when the access began. Track whole 32-byte
-  // sectors: an emulated access to any byte the GPU may commit must wait
-  // for the access, even when the shader's own span ends inside the
-  // preceding sector bytes.
+  // sectors for writes: an emulated access to any byte the GPU may commit
+  // must wait for the write, even when the shader's own span ends inside the
+  // preceding sector bytes. Reads do not commit data, so they stay at block
+  // granularity.
   static constexpr uint64_t AccessSectorSize = 32;
 
   // the RDP accesses [address, address + length) in commands covered by
   // timeline value `stamp`. Stamps only grow, so a later mark always wins.
   void mark(uint64_t address, uint64_t length, Access access, uint64_t stamp) {
-    if (length != 0) {
+    if (length != 0 && access == Access::Write) {
       uint64_t begin = address & ~(AccessSectorSize - 1);
       uint64_t end =
           (address + length + AccessSectorSize - 1) & ~(AccessSectorSize - 1);
