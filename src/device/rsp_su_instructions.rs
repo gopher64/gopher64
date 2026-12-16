@@ -148,9 +148,15 @@ fn branch(device: &mut device::Device, opcode: u32, taken: bool) {
     }
     if taken {
         device.rsp.cpu.branch_state.state = device::cpu::State::Take;
-        device.rsp.cpu.branch_state.pc = device.rsp.regs2[device::rsp_interface::SP_PC_REG]
-            .wrapping_add(se16(imm(opcode) as i16) << 2)
-            + 4;
+        let pc = device.rsp.regs2[device::rsp_interface::SP_PC_REG];
+        let target = pc.wrapping_add(se16(imm(opcode) as i16) << 2) + 4;
+        device.rsp.cpu.branch_state.pc = target;
+        // A taken branch back to the instruction before it is a 2-instruction
+        // loop, which is how RSP microcode can poll memory or a status register.
+        // End so that the CPU can react.
+        if (target & 0xFFC) == (pc.wrapping_sub(4) & 0xFFC) {
+            device.rsp.cpu.sync_point = true;
+        }
     } else {
         device.rsp.cpu.branch_state.state = device::cpu::State::NotTaken;
     }
