@@ -207,11 +207,11 @@ val sdlLibsX64 = tasks.register<Copy>("sdlLibsX64") {
 }
 
 // Bundled Turnip Vulkan driver, loaded through libadrenotools at runtime. arm64-only.
-val turnipArchive = "DD-Turnip-Emu-v1.4.0.zip"
+val turnipArchive = "DD-Turnip-Emu-v1.7.0.zip"
 val turnipDriverUrl =
-    "https://github.com/Droid-Deck/Drivers/releases/download/DD-Turnip-v1.4.0/$turnipArchive"
+    "https://github.com/Droid-Deck/Drivers/releases/download/DD-Turnip-v1.7.0/$turnipArchive"
 val turnipZip = layout.buildDirectory.file("turnip/$turnipArchive")
-val turnipDriverSha256 = "af9a168558ad6b61df0bcf3569abd6cf7044dac48ea3542146fc2ab9d161a84c"
+val turnipDriverSha256 = "ae808df4c4377d61087b12523500593a57af52c82f42373d610371fa0d15c4c8"
 
 val turnipDownload = tasks.register("turnipDownload") {
     val zip = turnipZip.get().asFile
