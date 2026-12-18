@@ -157,17 +157,16 @@ void ra_welcome(const char **game_title, const char **game_image_url) {
   rc_client_user_game_summary_t summary;
   rc_client_get_user_game_summary(g_client, &summary);
 
-  int message_length = snprintf(
-      buffer, sizeof(buffer), "%s\nMode: %s\n", game->title,
-      rc_client_get_hardcore_enabled(g_client) ? "Hardcore" : "Casual");
-
   if (summary.num_core_achievements != 0) {
-    snprintf(buffer + message_length, sizeof(buffer) - message_length,
-             "%u/%u achievements unlocked", summary.num_unlocked_achievements,
+    snprintf(buffer, sizeof(buffer), "%s\nMode: %s\n%u/%u achievements unlocked",
+             game->title,
+             rc_client_get_hardcore_enabled(g_client) ? "Hardcore" : "Casual",
+             summary.num_unlocked_achievements,
              summary.num_core_achievements);
   } else {
-    snprintf(buffer + message_length, sizeof(buffer) - message_length,
-             "Game has no achievements");
+    snprintf(buffer, sizeof(buffer), "%s\nMode: %s\nGame has no achievements",
+             game->title,
+             rc_client_get_hardcore_enabled(g_client) ? "Hardcore" : "Casual");
   }
   rdp_onscreen_message(buffer, MESSAGE_LONG);
 
