@@ -293,7 +293,9 @@ pub fn fifo_pop(device: &mut device::Device) {
         device.rsp.regs[SP_STATUS_REG] &= !SP_STATUS_DMA_BUSY;
         if device.rsp.run_after_dma {
             device.rsp.run_after_dma = false;
-            do_task(device);
+            if device.rsp.regs[SP_STATUS_REG] & SP_STATUS_HALT == 0 {
+                do_task(device);
+            }
         }
     }
 }
@@ -398,7 +400,8 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
     }
     if w & SP_SET_HALT != 0 && w & SP_CLR_HALT == 0 {
         device::events::remove_event(device, device::events::EVENT_TYPE_SP);
-        device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT
+        device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT;
+        device.rsp.run_after_dma = false;
     }
 
     /* clear broke */
