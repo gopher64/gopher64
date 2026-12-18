@@ -314,7 +314,9 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
 /// already ran for that frame, and re-applying them only on the peer that rolls back would
 /// make its RAM diverge from peers that did not roll back.
 fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: bool) -> bool {
-    if device.rdram.size != state.device.rdram.size {
+    if device.rdram.size != state.device.rdram.size
+        || device.rdram.mem.len() != state.device.rdram.mem.len()
+    {
         return false;
     }
 
