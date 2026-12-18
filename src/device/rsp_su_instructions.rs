@@ -1009,9 +1009,9 @@ pub fn ssv(device: &mut device::Device, opcode: u32) {
         .wrapping_add(sign_extend_7bit_offset(voffset(opcode), 1));
 
     let mut element = velement(opcode);
+    let start = (address & 0xFFF) as usize;
 
-    if element.is_multiple_of(2) {
-        let start = (address & 0xFFF) as usize;
+    if element.is_multiple_of(2) && start <= 0xFFE {
         device.rsp.mem[start..start + 2].copy_from_slice(
             &get_vpr16(device.rsp.cpu.vpr[rt(opcode) as usize], element / 2).to_be_bytes(),
         );
@@ -1031,9 +1031,9 @@ pub fn slv(device: &mut device::Device, opcode: u32) {
         .wrapping_add(sign_extend_7bit_offset(voffset(opcode), 2));
 
     let mut element = velement(opcode);
+    let start = (address & 0xFFF) as usize;
 
-    if element.is_multiple_of(4) {
-        let start = (address & 0xFFF) as usize;
+    if element.is_multiple_of(4) && start <= 0xFFC {
         device.rsp.mem[start..start + 4].copy_from_slice(
             &get_vpr32(device.rsp.cpu.vpr[rt(opcode) as usize], element / 4).to_be_bytes(),
         );
@@ -1053,9 +1053,9 @@ pub fn sdv(device: &mut device::Device, opcode: u32) {
         .wrapping_add(sign_extend_7bit_offset(voffset(opcode), 3));
 
     let mut element = velement(opcode);
+    let start = (address & 0xFFF) as usize;
 
-    if element.is_multiple_of(8) {
-        let start = (address & 0xFFF) as usize;
+    if element.is_multiple_of(8) && start <= 0xFF8 {
         device.rsp.mem[start..start + 8].copy_from_slice(
             &get_vpr64(device.rsp.cpu.vpr[rt(opcode) as usize], element / 8).to_be_bytes(),
         );
