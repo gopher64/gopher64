@@ -403,6 +403,8 @@ pub fn init(
     netplay_config: &NetplayConfig,
     pal: bool,
 ) -> Option<Netplay> {
+    ui::install_default_crypto_provider();
+
     let mut builder = matchbox_socket::WebRtcSocketBuilder::new(&netplay_config.server_addr)
         .add_unreliable_channel()
         .add_reliable_channel();
