@@ -92,6 +92,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             arch: windows-x86_64
             llvm: win64
+            llvm_version: "23.1.7" # 23.1.8 not released for Windows x64
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             arch: windows-aarch64
@@ -107,7 +108,10 @@ jobs:
           cache: ${{ github.ref_type != 'tag' }}
       - name: Set LLVM_VERSION
         run: |
-          $llvm_version = rustc --version --verbose | Select-String "LLVM version" | ForEach-Object { $_.Line.Split(":")[1].Trim() }
+          $llvm_version = "${{ matrix.llvm_version }}"
+          if (-not $llvm_version) {
+            $llvm_version = rustc --version --verbose | Select-String "LLVM version" | ForEach-Object { $_.Line.Split(":")[1].Trim() }
+          }
           echo "LLVM_VERSION=$llvm_version" >> $env:GITHUB_ENV
       - name: Install LLVM and Clang
         run: |
