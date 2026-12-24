@@ -188,6 +188,7 @@ jobs:
           - target: aarch64-apple-darwin
             arch: macos-aarch64
             llvm: ARM64
+            llvm_version: "23.1.5" # 23.1.8 not released for macOS
     steps:
       - uses: actions/checkout@v7
         with:
@@ -198,9 +199,12 @@ jobs:
           target: ${{ matrix.target }}
           cache: ${{ github.ref_type != 'tag' }}
       - name: Set LLVM_VERSION
-        run:
-          echo "LLVM_VERSION=$(rustc --version --verbose | grep "LLVM version" | cut
-          -d':' -f2 | xargs)" >> $GITHUB_ENV
+        run: |
+          llvm_version="${{ matrix.llvm_version }}"
+          if [ -z "$llvm_version" ]; then
+            llvm_version=$(rustc --version --verbose | grep "LLVM version" | cut -d':' -f2 | xargs)
+          fi
+          echo "LLVM_VERSION=$llvm_version" >> $GITHUB_ENV
       - name: Install LLVM and Clang
         uses: KyleMayes/install-llvm-action@v2
         with:
