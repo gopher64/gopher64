@@ -36,6 +36,9 @@ pub fn update_freq(device: &mut device::Device) {
 // A user load/rewind changes the audible timeline. Netplay rollback must preserve it.
 pub fn reset_game_audio(device: &mut device::Device) {
     reset_stream(&mut device.ui.audio);
+    device.ui.audio.last_left = 0;
+    device.ui.audio.last_right = 0;
+    device.ai.idle_start = None;
     update_freq(device);
 }
 
@@ -117,6 +120,52 @@ pub fn raise_audio_volume(ui: &mut ui::Ui) {
     );
 }
 
+fn generate_decay(audio: &mut ui::Audio, frequency: u64, samples: u64) {
+    let decay_factor = (-1.0 / (frequency as f64 * 0.003)).exp();
+    let mut left = audio.last_left as f64;
+    let mut right = audio.last_right as f64;
+    audio.primary_buffer.clear();
+    audio.primary_buffer.reserve(samples as usize * 2);
+    for _ in 0..samples {
+        left *= decay_factor;
+        right *= decay_factor;
+        audio
+            .primary_buffer
+            .push(left.round().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16);
+        audio.primary_buffer.push(
+            right
+                .round()
+                .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16,
+        );
+    }
+}
+
+pub fn play_idle_audio(device: &mut device::Device, idle_samples: u64) {
+    if idle_samples == 0
+        || device.ui.audio.audio_stream.is_null()
+        || netplay::replaying_audio(device.netplay.as_ref())
+    {
+        return;
+    }
+
+    let frame_time = device::vi::frame_time(device);
+    // Only gaps up to the playback target are worth representing. Longer gaps
+    // either starve the stream (already handled in queue_audio) or would add
+    // mostly-silent decay audio and backlog latency.
+    if idle_samples as f64 > frame_time * device.ai.freq as f64 * TARGET_FRAMES {
+        return;
+    }
+    let audio = &mut device.ui.audio;
+    generate_decay(audio, device.ai.freq, idle_samples);
+    queue_audio(
+        audio,
+        device.ai.freq,
+        frame_time,
+        device.ui.speed_limiter.enabled,
+        true,
+    );
+}
+
 pub fn play_audio(device: &mut device::Device, dram_addr: usize, length: u64) {
     if device.ui.audio.audio_stream.is_null() {
         return;
@@ -141,16 +190,27 @@ pub fn play_audio(device: &mut device::Device, dram_addr: usize, length: u64) {
             | ((*device.rdram.mem.get(dram_addr + (i * 2) + 1).unwrap_or(&0) as i16) << 8);
         i += 2;
     }
+    let last_left = primary_buffer[primary_buffer.len() - 2];
+    let last_right = primary_buffer[primary_buffer.len() - 1];
 
     queue_audio(
         audio,
         device.ai.freq,
         frame_time,
         device.ui.speed_limiter.enabled,
+        false,
     );
+    audio.last_left = last_left;
+    audio.last_right = last_right;
 }
 
-fn queue_audio(audio: &mut ui::Audio, frequency: u64, frame_time: f64, speed_limited: bool) {
+fn queue_audio(
+    audio: &mut ui::Audio,
+    frequency: u64,
+    frame_time: f64,
+    speed_limited: bool,
+    is_idle_gap: bool,
+) {
     let bytes_per_second = frequency as f64 * BYTES_PER_FRAME as f64;
     let bytes_per_video_frame = bytes_per_second * frame_time;
     if bytes_per_video_frame <= 0.0 || audio.primary_buffer.is_empty() {
@@ -183,10 +243,18 @@ fn queue_audio(audio: &mut ui::Audio, frequency: u64, frame_time: f64, speed_lim
             // Test the existing backlog: a large arriving DMA block alone is
             // not evidence that playback has fallen behind.
             let overrun = queued_frames > MAX_FRAMES;
+            // Only insert an idle gap if the stream hasn't already starved or
+            // overrun; otherwise the host has already played silence during
+            // the idle period and adding the gap now would only add latency.
+            // Skip before clearing so the next real block can take the normal
+            // overrun path (clear and queue immediately without padding).
+            if is_idle_gap && (starved || overrun) {
+                sdl3_sys::audio::SDL_UnlockAudioStream(stream);
+                return;
+            }
             if overrun {
                 // Prefer current game audio over playing an increasingly stale
                 // backlog (particularly after fast-forward or a host stall).
-                // Queue current game audio immediately, without silence padding.
                 sdl3_sys::audio::SDL_ClearAudioStream(stream);
             }
             if starved && !overrun && padding > 0 {
