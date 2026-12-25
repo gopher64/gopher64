@@ -18,6 +18,7 @@ pub struct Ai {
     pub last_read: u64,
     pub delayed_carry: bool,
     pub freq: u64,
+    pub idle_start: Option<u64>,
 }
 
 #[derive(Copy, Clone, serde::Serialize, serde::Deserialize)]
@@ -102,6 +103,14 @@ fn fifo_push(device: &mut device::Device) {
         device.ai.fifo[0].duration = duration;
         device.ai.regs[AI_STATUS_REG] |= AI_STATUS_BUSY;
 
+        let now = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
+        if let Some(idle_start) = device.ai.idle_start.take() {
+            let idle_cycles = now.saturating_sub(idle_start);
+            let idle_samples = (u128::from(idle_cycles) * u128::from(device.ai.freq)
+                / u128::from(device.cpu.clock_rate)) as u64;
+            ui::audio::play_idle_audio(device, idle_samples);
+        }
+
         do_dma(device);
     }
 }
@@ -117,6 +126,10 @@ fn fifo_pop(device: &mut device::Device) {
     } else {
         device.ai.regs[AI_STATUS_REG] &= !AI_STATUS_BUSY;
         device.ai.delayed_carry = false;
+        device
+            .ai
+            .idle_start
+            .get_or_insert(device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG]);
     }
 }
 

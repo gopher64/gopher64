@@ -74,6 +74,8 @@ pub struct Audio {
     pub frequency_ratio: f64,
     pub primary_buffer: Vec<i16>,
     pub silence_buffer: Vec<u8>,
+    pub last_left: i16,
+    pub last_right: i16,
 }
 
 unsafe impl Send for Audio {}

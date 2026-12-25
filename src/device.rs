@@ -535,6 +535,7 @@ impl Device {
                 last_read: 0,
                 freq: 33600,
                 delayed_carry: false,
+                idle_start: None,
                 fifo: [ai::AiDma {
                     address: 0,
                     length: 0,
