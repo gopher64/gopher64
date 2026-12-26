@@ -311,12 +311,15 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
         #[cfg(not(target_os = "android"))]
         retroachievements::shutdown_client();
 
+        // Transfer Pak saves are flushed periodically via the save event and on shutdown
+        // by ui::storage::write_saves() in device::run_game().
         if device.netplay.is_none() {
             for i in 0..4 {
                 if device.ui.config.input.transfer_pak[i]
                     && !device.ui.config.input.gb_ram_path[i].is_empty()
                     && !device.transferpaks[i].cart.ram.is_empty()
                 {
+                    device.transferpaks[i].cart.ram_dirty = true;
                     device::controller::gbcart::save(
                         &mut device.transferpaks[i].cart,
                         device.vi.elapsed_time as i64,

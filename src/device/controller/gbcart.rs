@@ -24,6 +24,8 @@ pub struct GbCart {
     pub rtc_regs_latch: [u8; MBC3_RTC_REGS_COUNT],
     pub last_elapsed_time: i64,
     pub rtc_base_time: i64,
+    #[serde(skip, default)]
+    pub ram_dirty: bool,
 }
 
 impl GbCart {
@@ -52,6 +54,7 @@ impl GbCart {
             rtc_regs_latch,
             last_elapsed_time,
             rtc_base_time,
+            ram_dirty,
         } = other;
         self.enabled = *enabled;
         self.ram.clone_from(ram);
@@ -63,6 +66,7 @@ impl GbCart {
         self.rtc_regs_latch = *rtc_regs_latch;
         self.last_elapsed_time = *last_elapsed_time;
         self.rtc_base_time = *rtc_base_time;
+        self.ram_dirty = *ram_dirty;
     }
 }
 
@@ -167,36 +171,47 @@ pub fn save(
     ram_path: &std::string::String,
 ) {
     if cfg!(target_os = "android") {
+        gb_cart.ram_dirty = false;
         return;
     }
-    update_rtc_regs(gb_cart, elapsed_time);
+
+    let has_rtc = gb_cart.cart_type() == CartType::MBC3RamBattRtc;
+    let prev_rtc = gb_cart.rtc_regs;
+    if has_rtc {
+        update_rtc_regs(gb_cart, elapsed_time);
+    }
+    let rtc_changed = has_rtc && gb_cart.rtc_regs != prev_rtc;
+
+    if !gb_cart.ram_dirty && !rtc_changed {
+        return;
+    }
 
     if let Ok(file) = std::fs::File::create(ram_path) {
         let mut f = std::io::BufWriter::new(file);
-        f.write_all(&gb_cart.ram).unwrap();
+        if let Err(e) = f.write_all(&gb_cart.ram) {
+            eprintln!("Error saving TransferPak RAM to {ram_path}: {e}");
+            return;
+        }
 
-        if gb_cart.cart_type() == CartType::MBC3RamBattRtc {
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_SECONDS] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_MINUTES] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_HOURS] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_DAYS_L] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs[MBC3_RTC_DAYS_H] as u32).to_le_bytes())
-                .unwrap();
-
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_SECONDS] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_MINUTES] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_HOURS] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_DAYS_L] as u32).to_le_bytes())
-                .unwrap();
-            f.write_all(&(gb_cart.rtc_regs_latch[MBC3_RTC_DAYS_H] as u32).to_le_bytes())
-                .unwrap();
+        if has_rtc {
+            let values: [u32; 10] = [
+                gb_cart.rtc_regs[MBC3_RTC_SECONDS] as u32,
+                gb_cart.rtc_regs[MBC3_RTC_MINUTES] as u32,
+                gb_cart.rtc_regs[MBC3_RTC_HOURS] as u32,
+                gb_cart.rtc_regs[MBC3_RTC_DAYS_L] as u32,
+                gb_cart.rtc_regs[MBC3_RTC_DAYS_H] as u32,
+                gb_cart.rtc_regs_latch[MBC3_RTC_SECONDS] as u32,
+                gb_cart.rtc_regs_latch[MBC3_RTC_MINUTES] as u32,
+                gb_cart.rtc_regs_latch[MBC3_RTC_HOURS] as u32,
+                gb_cart.rtc_regs_latch[MBC3_RTC_DAYS_L] as u32,
+                gb_cart.rtc_regs_latch[MBC3_RTC_DAYS_H] as u32,
+            ];
+            for value in values {
+                if let Err(e) = f.write_all(&value.to_le_bytes()) {
+                    eprintln!("Error saving TransferPak RAM to {ram_path}: {e}");
+                    return;
+                }
+            }
 
             // rtc_regs are now in sync with rtc_base_time + elapsed_time. Emulated time can
             // run ahead of real time (fast forward). Clamp to now.
@@ -205,10 +220,17 @@ pub fn save(
                 .unwrap()
                 .as_secs() as i64;
             let timestamp = (gb_cart.rtc_base_time + elapsed_time).min(now);
-            f.write_all(&timestamp.to_le_bytes()).unwrap();
+            if let Err(e) = f.write_all(&timestamp.to_le_bytes()) {
+                eprintln!("Error saving TransferPak RAM to {ram_path}: {e}");
+                return;
+            }
 
-            f.flush().unwrap();
+            if let Err(e) = f.flush() {
+                eprintln!("Error saving TransferPak RAM to {ram_path}: {e}");
+                return;
+            }
         }
+        gb_cart.ram_dirty = false;
     } else {
         eprintln!("Error saving TransferPak RAM to {ram_path}");
     }
@@ -270,14 +292,21 @@ fn read_ram(pif_ram: &mut [u8], ram: &[u8], offset: usize, data: usize, size: us
     }
 }
 
-fn write_ram(pif_ram: &[u8], ram: &mut [u8], offset: usize, data: usize, size: usize) {
-    if ram.is_empty() {
+fn write_ram(
+    pif_ram: &[u8],
+    cart: &mut device::controller::gbcart::GbCart,
+    offset: usize,
+    data: usize,
+    size: usize,
+) {
+    if cart.ram.is_empty() {
         return;
     }
-    let len = ram.len();
+    let len = cart.ram.len();
     for i in 0..size {
-        ram[(offset + i) % len] = pif_ram[data + i];
+        cart.ram[(offset + i) % len] = pif_ram[data + i];
     }
+    cart.ram_dirty = true;
 }
 
 fn fill(pif_ram: &mut [u8], data: usize, size: usize, value: u8) {
@@ -322,7 +351,7 @@ fn write_mbc1(
             return;
         }
         let offset = ram_offset(mbc1_ram_bank(cart), address);
-        write_ram(pif_ram, &mut cart.ram, offset, data, size);
+        write_ram(pif_ram, cart, offset, data, size);
     }
 }
 
@@ -376,6 +405,7 @@ fn write_mbc3(
         if cart.cart_type() == CartType::MBC3RamBattRtc && (value & 0x1) != 0 {
             update_rtc_regs(cart, elapsed_time);
             cart.rtc_regs_latch = cart.rtc_regs;
+            cart.ram_dirty = true;
         }
     } else if (0xa000..0xc000).contains(&address) {
         if !cart.ram_enabled {
@@ -383,10 +413,11 @@ fn write_mbc3(
         }
         if cart.ram_bank < 0x8 {
             let offset = ram_offset(cart.ram_bank, address);
-            write_ram(pif_ram, &mut cart.ram, offset, data, size);
+            write_ram(pif_ram, cart, offset, data, size);
         } else if cart.cart_type() == CartType::MBC3RamBattRtc && cart.ram_bank <= 0xc {
             update_rtc_regs(cart, elapsed_time);
             cart.rtc_regs[cart.ram_bank as usize - 0x8] = value;
+            cart.ram_dirty = true;
         }
     } else {
         panic!("Unsupported write address {address:x}");
@@ -454,7 +485,7 @@ fn write_mbc5(
             return;
         }
         let offset = ram_offset(cart.ram_bank, address);
-        write_ram(pif_ram, &mut cart.ram, offset, data, size);
+        write_ram(pif_ram, cart, offset, data, size);
     } else {
         panic!("Unsupported write address {address:x}");
     }
