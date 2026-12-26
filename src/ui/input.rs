@@ -272,6 +272,39 @@ pub fn get_controller_names() -> Vec<String> {
     }
 }
 
+fn joystick_fallback_id(joystick: sdl3_sys::joystick::SDL_JoystickID) -> String {
+    let name = unsafe { sdl3_sys::joystick::SDL_GetJoystickNameForID(joystick) };
+    let name_text = if name.is_null() {
+        UNKNOWN_CONTROLLER_NAME.to_string()
+    } else {
+        unsafe {
+            std::ffi::CStr::from_ptr(name)
+                .to_str()
+                .unwrap_or(UNKNOWN_CONTROLLER_NAME)
+        }
+        .to_string()
+    };
+    let vendor_id = unsafe { sdl3_sys::joystick::SDL_GetJoystickVendorForID(joystick) };
+    let product_id = unsafe { sdl3_sys::joystick::SDL_GetJoystickProductForID(joystick) };
+    let product_version =
+        unsafe { sdl3_sys::joystick::SDL_GetJoystickProductVersionForID(joystick) };
+    let joystick_type = unsafe { sdl3_sys::joystick::SDL_GetJoystickTypeForID(joystick) } as i32;
+    format!(
+        "fallback:name={name_text};vid={vendor_id};pid={product_id};ver={product_version};type={joystick_type}"
+    )
+}
+
+fn joystick_identity(joystick: sdl3_sys::joystick::SDL_JoystickID) -> String {
+    let path = unsafe { sdl3_sys::joystick::SDL_GetJoystickPathForID(joystick) };
+    if !path.is_null() {
+        let path_text = unsafe { std::ffi::CStr::from_ptr(path).to_str().unwrap_or_default() };
+        if !path_text.is_empty() {
+            return path_text.to_string();
+        }
+    }
+    joystick_fallback_id(joystick)
+}
+
 #[cfg(feature = "gui")]
 pub fn get_controller_paths() -> Vec<String> {
     #[cfg(target_os = "android")]
@@ -282,12 +315,7 @@ pub fn get_controller_paths() -> Vec<String> {
         let mut controller_paths: Vec<String> = vec![];
 
         for joystick in get_joysticks().iter() {
-            let path = unsafe { sdl3_sys::joystick::SDL_GetJoystickPathForID(*joystick) };
-            controller_paths.push(if path.is_null() {
-                String::new()
-            } else {
-                unsafe { std::ffi::CStr::from_ptr(path).to_str().unwrap() }.to_string()
-            });
+            controller_paths.push(joystick_identity(*joystick));
         }
         controller_paths.insert(0, String::new());
 
@@ -460,6 +488,7 @@ pub fn get(ui: &mut ui::Ui, channel: usize) -> InputData {
     }
 }
 
+#[cfg(target_os = "android")]
 fn android_controller_identity(joystick_id: sdl3_sys::joystick::SDL_JoystickID) -> String {
     let vendor_id = unsafe { sdl3_sys::joystick::SDL_GetJoystickVendorForID(joystick_id) };
     let product_id = unsafe { sdl3_sys::joystick::SDL_GetJoystickProductForID(joystick_id) };
@@ -485,13 +514,7 @@ pub fn assign_controller(config: &mut ui::config::Config, controller: i32, port:
             config.input.controller_assignment[port - 1] =
                 Some(android_controller_identity(joystick_id));
         } else {
-            let path = unsafe { sdl3_sys::joystick::SDL_GetJoystickPathForID(joystick_id) };
-            if !path.is_null() {
-                config.input.controller_assignment[port - 1] =
-                    Some(unsafe { std::ffi::CStr::from_ptr(path).to_str().unwrap().to_string() });
-            } else {
-                eprintln!("Invalid controller path for controller {controller}");
-            }
+            config.input.controller_assignment[port - 1] = Some(joystick_identity(joystick_id));
         }
     } else {
         eprintln!("Invalid controller number")
@@ -553,9 +576,10 @@ pub fn init(device: &mut device::Device, _netplay: bool) {
                     *controller_assignment == android_controller_identity(*joystick)
                 } else {
                     let path = unsafe { sdl3_sys::joystick::SDL_GetJoystickPathForID(*joystick) };
-                    !path.is_null()
-                        && unsafe { std::ffi::CStr::from_ptr(path).to_str().unwrap() }
-                            == *controller_assignment
+                    let path_match = !path.is_null()
+                        && unsafe { std::ffi::CStr::from_ptr(path).to_str().unwrap_or_default() }
+                            == *controller_assignment;
+                    path_match || joystick_fallback_id(*joystick) == *controller_assignment
                 };
                 if is_match && joystick_available(*joystick) {
                     joystick_id = *joystick;

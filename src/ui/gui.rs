@@ -280,10 +280,9 @@ fn controller_window(app: &AppWindow, config: &ui::config::Config) {
         slint::VecModel::from(vec![false, false, false, false]),
     )));
 
-    let config_controller_assignment = config.input.controller_assignment.clone();
     let weak_app = app.as_weak();
     app.on_controller_window_created(move || {
-        let controller_assignment = config_controller_assignment.clone();
+        let config_controller_assignment = ui::config::Config::load().input.controller_assignment;
         weak_app
             .upgrade_in_event_loop(move |handle| {
                 let mut current_selected_paths = vec![None; 4];
@@ -316,14 +315,15 @@ fn controller_window(app: &AppWindow, config: &ui::config::Config) {
 
                 let selected_controllers = slint::VecModel::default();
                 for i in 0..4 {
-                    let assigned_path =
-                        if let Some(current_selected_path) = &current_selected_paths[i] {
-                            current_selected_path.to_string()
-                        } else if let Some(config_assigned_path) = &controller_assignment[i] {
-                            config_assigned_path.to_string()
-                        } else {
-                            String::new()
-                        };
+                    let changed = handle.get_controller_changed().row_data(i).unwrap_or(false);
+                    let current_path = current_selected_paths[i].clone().unwrap_or_default();
+                    let assigned_path = if changed || !current_path.is_empty() {
+                        current_path
+                    } else if let Some(config_assigned_path) = &config_controller_assignment[i] {
+                        config_assigned_path.clone()
+                    } else {
+                        String::new()
+                    };
                     let selected_index = controller_paths
                         .iter()
                         .position(|controller_path| assigned_path == *controller_path)
