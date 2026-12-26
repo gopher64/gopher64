@@ -140,6 +140,15 @@ pub fn write(device: &mut device::Device, channel: usize, address: u16, data: &[
                 data.len(),
                 device.vi.elapsed_time as i64,
             );
+            if pak.cart.ram_dirty
+                && device::events::get_event(device, device::events::EVENT_TYPE_SAVE).is_none()
+            {
+                device::events::create_event(
+                    device,
+                    device::events::EVENT_TYPE_SAVE,
+                    device.cpu.clock_rate,
+                );
+            }
         }
         _ => {
             eprintln!("unknown transfer pak write {:x}", address >> 12);

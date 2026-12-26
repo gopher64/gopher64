@@ -449,6 +449,23 @@ fn writeback_sdcard(device: &mut device::Device) {
 }
 
 pub fn write_saves(device: &mut device::Device) {
+    // Transfer Pak GB cart RAM is managed outside the N64 save slots.
+    // Persist periodically (same 1s save event cadence) so crashes don't lose progress.
+    if device.netplay.is_none() {
+        for i in 0..4 {
+            if device.ui.config.input.transfer_pak[i]
+                && !device.ui.config.input.gb_ram_path[i].is_empty()
+                && !device.transferpaks[i].cart.ram.is_empty()
+            {
+                device::controller::gbcart::save(
+                    &mut device.transferpaks[i].cart,
+                    device.vi.elapsed_time as i64,
+                    &device.ui.config.input.gb_ram_path[i],
+                );
+            }
+        }
+    }
+
     if device.netplay.is_none() || device.netplay.as_ref().unwrap().player_number == 0 {
         if device.ui.storage.saves.write_to_disk {
             if device.ui.storage.saves.eeprom.write_pending {
