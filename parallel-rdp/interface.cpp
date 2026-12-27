@@ -276,6 +276,34 @@ static bool display_challenge_indicator;
 static bool display_fps;
 static Vulkan::ImageHandle fps_image;
 
+#ifdef __ANDROID__
+static bool android_frame_active;
+static bool android_surface_deinit_pending;
+
+static void *android_window_pointer() {
+  SDL_PropertiesID props = SDL_GetWindowProperties(window);
+  return SDL_GetPointerProperty(
+      props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+}
+
+static bool android_begin_frame_if_ready() {
+  if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) ||
+      !android_window_pointer()) {
+    return false;
+  }
+  if (!wsi_platform->is_surface_valid() && !wsi->init_surface_swapchain()) {
+    return false;
+  }
+  if (!android_frame_active) {
+    if (!wsi->begin_frame()) {
+      return false;
+    }
+    android_frame_active = true;
+  }
+  return true;
+}
+#endif
+
 static std::queue<JoystickEvent> joystick_events;
 
 typedef struct {
@@ -458,7 +486,15 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
     joystick_event->connected = false;
     SDL_RunOnMainThread(add_joystick_event, joystick_event, false);
   } else if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+#ifdef __ANDROID__
+    if (android_frame_active) {
+      android_surface_deinit_pending = true;
+    } else {
+      wsi->deinit_surface_and_swapchain();
+    }
+#else
     wsi->deinit_surface_and_swapchain();
+#endif
   } else if (event->type == SDL_EVENT_RENDER_DEVICE_RESET) {
     wsi->init_surface_swapchain();
   }
@@ -620,7 +656,12 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
     return false;
   }
 
+#ifdef __ANDROID__
+  android_surface_deinit_pending = false;
+  android_frame_active = wsi->begin_frame();
+#else
   wsi->begin_frame();
+#endif
 
   callback.emu_running = true;
   callback.enable_speedlimiter = enable_speedlimiter;
@@ -875,6 +916,18 @@ void rdp_set_vi_register(uint32_t reg, uint32_t value) {
 }
 
 void rdp_render_frame() {
+#ifdef __ANDROID__
+  if (android_surface_deinit_pending) {
+    android_surface_deinit_pending = false;
+    if (wsi_platform->is_surface_valid()) {
+      wsi->deinit_surface_and_swapchain();
+    }
+    android_frame_active = false;
+  }
+  if (!android_begin_frame_if_ready()) {
+    return;
+  }
+#endif
   auto &device = wsi->get_device();
   render_frame(device);
 }
@@ -884,17 +937,23 @@ void rdp_update_screen() {
     return;
   }
 #ifdef __ANDROID__
-  SDL_PropertiesID props = SDL_GetWindowProperties(window);
-  void *android_pointer = SDL_GetPointerProperty(
-      props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
-  if (android_pointer && wsi_platform->is_surface_valid()) {
-#endif
+  if (android_frame_active) {
     wsi->end_frame();
-    wsi->begin_frame();
-#ifdef __ANDROID__
-  } else {
-    SDL_PumpEvents();
+    android_frame_active = false;
   }
+  if (android_surface_deinit_pending) {
+    android_surface_deinit_pending = false;
+    if (wsi_platform->is_surface_valid()) {
+      wsi->deinit_surface_and_swapchain();
+    }
+  }
+  SDL_PumpEvents();
+  if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+    android_begin_frame_if_ready();
+  }
+#else
+  wsi->end_frame();
+  wsi->begin_frame();
 #endif
 }
 
