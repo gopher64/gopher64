@@ -14,6 +14,7 @@ import org.libsdl.app.SDLActivity
 class N64Activity : SDLActivity(), TouchOverlayView.Listener {
     private var leftOverlay: TouchOverlayView? = null
     private var rightOverlay: TouchOverlayView? = null
+    private var overlayPillar = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,18 +74,30 @@ class N64Activity : SDLActivity(), TouchOverlayView.Listener {
 
     private fun updateOverlayLayout(width: Int, height: Int) {
         val pillar = TouchOverlayView.pillarWidth(width, height)
+        if (pillar == overlayPillar) {
+            return
+        }
+        overlayPillar = pillar
         val visible = if (pillar > 0) View.VISIBLE else View.GONE
         leftOverlay?.let { view ->
-            view.visibility = visible
+            if (view.visibility != visible) {
+                view.visibility = visible
+            }
             val params = view.layoutParams as RelativeLayout.LayoutParams
-            params.width = pillar
-            view.layoutParams = params
+            if (params.width != pillar) {
+                params.width = pillar
+                view.layoutParams = params
+            }
         }
         rightOverlay?.let { view ->
-            view.visibility = visible
+            if (view.visibility != visible) {
+                view.visibility = visible
+            }
             val params = view.layoutParams as RelativeLayout.LayoutParams
-            params.width = pillar
-            view.layoutParams = params
+            if (params.width != pillar) {
+                params.width = pillar
+                view.layoutParams = params
+            }
         }
     }
 
